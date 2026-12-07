@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>오목 - 우리 반 오락실</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=Gothic+A1:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../lib/arcade.css">
+</head>
+<body>
+<div id="app" class="game">
+  <header class="topbar">
+    <nav class="navl" aria-label="이동"><a class="nbtn" id="nav-home" href="../index.html">홈</a><button class="nbtn" id="nav-back" type="button">이전</button></nav>
+    <div class="vs" aria-live="polite"><div class="pl" id="pl1"><i class="stone k"></i><span id="n1">흑</span></div><span style="color:var(--mist);font-size:1.1rem">대</span><div class="pl" id="pl2"><i class="stone w"></i><span id="n2">백</span></div></div>
+    <div class="navr"><span id="nav-quick"></span><button class="nbtn act" id="resign" type="button" hidden>기권</button><button class="nbtn" id="nav-set" type="button">설정</button></div>
+  </header>
+  <div class="wrap" id="wrap"><canvas id="cv" width="640" height="640" aria-label="오목판"></canvas><div class="panel" id="panel"></div></div>
+  <div class="status" id="status" role="status"></div>
+</div>
+<script src="../lib/peerjs.min.js"></script>
+<script src="../lib/auth.js"></script>
+<script src="../lib/room.js"></script>
+<script src="../lib/nav.js"></script>
+<script src="../lib/lobby.js"></script>
+<script>
+// ===== 규칙 (화면 없이도 돌아가는 부분) =====
+// ===RULES-START===
+const N = 15;
+function fresh(){ return {b:new Array(N * N).fill(0), turn:1, last:-1, win:0, line:[], moves:0}; }
+// 방금 둔 돌에서 가로·세로·대각선으로 이어진 돌을 세어 5개 이상이면 그 칸들을 돌려준다
+function winLine(b, i){ const x = i % N, y = Math.floor(i / N), c = b[i];
+  for (const [dx, dy] of [[1, 0], [0, 1], [1, 1], [1, -1]]){ const cells = [i];
+    for (const s of [1, -1]){ let nx = x + dx * s, ny = y + dy * s; while (nx >= 0 && nx < N && ny >= 0 && ny < N && b[ny * N + nx] === c){ cells.push(ny * N + nx); nx += dx * s; ny += dy * s; } }
+    if (cells.length >= 5) return cells; }
+  return null; }
+// 색 c(1 흑, 2 백)가 i번 칸에 둔다. 둘 수 없으면 false. win: 0 진행 중, 1 흑 승, 2 백 승, 3 무승부
+function place(g, i, c){ if (g.win || !(i >= 0 && i < N * N) || g.b[i] || g.turn !== c) return false;
+  g.b[i] = c; g.last = i; g.moves++; const L = winLine(g.b, i);
+  if (L){ g.win = c; g.line = L; } else if (g.moves === N * N) g.win = 3; else g.turn = 3 - c; return true; }
+// ===RULES-END===
+
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d"), $ = id => document.getElementById(id);
+const S = 640, M = 40, C = 40;
+let G = fresh(), MODE = null, ids = ["", "", ""], names = ["", "흑", "백"], mySide = 0, seq = 0, lastSeq = -1, hover = -1, scale = 1;
+const lobby = Lobby({game:"omok", title:"<em>오목</em>", panel:$("panel"),
+  desc:"가로, 세로, 대각선 어느 쪽이든 내 돌 다섯 개를 먼저 나란히 놓으면 이긴다.",
+  rules:["판의 줄이 만나는 점을 눌러 돌을 놓는다. 흑이 먼저 둔다.", "가로, 세로, 대각선으로 다섯 개 이상 이어지면 승리다. 삼삼 같은 금지 수는 없다.", "한 번 둔 돌은 무를 수 없다. 질 것 같으면 '기권'을 누를 수 있다.", "판마다 흑과 백이 바뀐다."],
+  onStart(c){ lastSeq = -1; G = fresh();
+    { MODE = "online"; const k = c.players[c.round % 2], w = c.players[1 - c.round % 2]; ids = ["", k.id, w.id]; names = ["", k.name, w.name]; mySide = c.me === k.id ? 1 : 2; if (c.isHost) send(); }
+    sync(); },
+  onData(d, from){ if (lobby.isHost()){ const side = from === ids[1] ? 1 : 2; if (d.t === "mv"){ if (place(G, +d.i, side)){ send(); sync(); } } else if (d.t === "rs" && !G.win){ G.win = 3 - side; G.why = "기권"; send(); sync(); } }
+    else if (d.t === "st"){ if (d.q <= lastSeq) return; lastSeq = d.q; G = {b:String(d.b).split("").map(Number), turn:d.turn, last:d.last, win:d.win, line:d.line || [], moves:d.moves, why:d.why}; sync(); } },
+  onLeft(id, p){ if (!G.win){ G.win = id === ids[1] ? 2 : 1; G.why = (p ? p.name : "상대") + "이(가) 방을 나감"; sync(); } },
+  onLobby(){ MODE = null; }, onExit(){ MODE = null; G = fresh(); names = ["", "흑", "백"]; sync(); } });
+// 방장이 판 전체를 보내 준다
+function send(){ Room.broadcast({t:"st", q:++seq, b:G.b.join(""), turn:G.turn, last:G.last, win:G.win, line:G.line, moves:G.moves, why:G.why || ""}); }
+function sync(){ $("n1").textContent = names[1]; $("n2").textContent = names[2]; const playing = MODE && !G.win;
+  $("pl1").classList.toggle("on", playing && G.turn === 1); $("pl2").classList.toggle("on", playing && G.turn === 2); $("resign").hidden = !playing; let s = "";
+  if (playing) s = (G.turn === mySide ? "내 차례다. 둘 곳을 누른다." : names[G.turn] + " 차례를 기다린다.") + " 나는 " + (mySide === 1 ? "흑" : "백") + "이다.";
+  $("status").textContent = s; draw(); if (MODE && G.win) lobby.result(G.win === 3 ? "무승부" : lobby.esc(names[G.win]) + " 승리!", G.why || G.moves + "수 만에 끝났다."); }
+function stoneAt(x, y, c, a){ const g = ctx.createRadialGradient(x - 5, y - 6, 2, x, y, 18); if (c === 1){ g.addColorStop(0, "#5a5f6b"); g.addColorStop(1, "#0d0f14"); } else { g.addColorStop(0, "#ffffff"); g.addColorStop(1, "#cfc9b8"); }
+  ctx.globalAlpha = a; ctx.fillStyle = "rgba(60,35,5,.35)"; ctx.beginPath(); ctx.arc(x + 2, y + 3, 17, 0, 7); ctx.fill(); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, 17, 0, 7); ctx.fill(); ctx.globalAlpha = 1; }
+function draw(){ ctx.setTransform(scale, 0, 0, scale, 0, 0); ctx.fillStyle = "#e2b563"; ctx.fillRect(0, 0, S, S); ctx.strokeStyle = "rgba(90,55,10,.12)"; ctx.lineWidth = 1;
+  for (let y = 6; y < S; y += 11){ ctx.beginPath(); ctx.moveTo(0, y); ctx.bezierCurveTo(S / 3, y + 5, S * 2 / 3, y - 5, S, y + 2); ctx.stroke(); }
+  ctx.strokeStyle = "#4a3210"; ctx.lineWidth = 1.5; for (let i = 0; i < N; i++){ ctx.beginPath(); ctx.moveTo(M, M + i * C); ctx.lineTo(S - M, M + i * C); ctx.moveTo(M + i * C, M); ctx.lineTo(M + i * C, S - M); ctx.stroke(); }
+  ctx.fillStyle = "#4a3210"; for (const [x, y] of [[3, 3], [3, 11], [7, 7], [11, 3], [11, 11]]){ ctx.beginPath(); ctx.arc(M + x * C, M + y * C, 4.5, 0, 7); ctx.fill(); }
+  for (let i = 0; i < N * N; i++) if (G.b[i]) stoneAt(M + (i % N) * C, M + Math.floor(i / N) * C, G.b[i], 1);
+  if (G.last >= 0){ ctx.fillStyle = "#ff4b4b"; ctx.beginPath(); ctx.arc(M + (G.last % N) * C, M + Math.floor(G.last / N) * C, 5, 0, 7); ctx.fill(); }
+  if (G.line.length){ ctx.strokeStyle = "#ffd23f"; ctx.lineWidth = 4; for (const i of G.line){ ctx.beginPath(); ctx.arc(M + (i % N) * C, M + Math.floor(i / N) * C, 19, 0, 7); ctx.stroke(); } }
+  if (hover >= 0 && canPlay() && !G.b[hover]) stoneAt(M + (hover % N) * C, M + Math.floor(hover / N) * C, G.turn, 0.45); }
+function canPlay(){ return MODE && !G.win && G.turn === mySide; }
+function cell(e){ const r = cv.getBoundingClientRect(), x = Math.round(((e.clientX - r.left) / r.width * S - M) / C), y = Math.round(((e.clientY - r.top) / r.height * S - M) / C); return x >= 0 && x < N && y >= 0 && y < N ? y * N + x : -1; }
+cv.addEventListener("pointermove", e => { const h = cell(e); if (h !== hover){ hover = h; draw(); } });
+cv.addEventListener("pointerleave", () => { hover = -1; draw(); });
+cv.addEventListener("click", e => { const i = cell(e); if (i < 0 || !canPlay() || G.b[i]) return;
+  if (lobby.isHost()){ if (place(G, i, mySide)){ send(); sync(); } } else Room.toHost({t:"mv", i}); });
+$("resign").addEventListener("click", () => { if (!MODE || G.win) return; if (lobby.isHost()){ G.win = 3 - mySide; G.why = "기권"; send(); sync(); } else Room.toHost({t:"rs"}); });
+function fit(){ const w = $("wrap"), side = Math.max(240, Math.min(w.clientWidth - 28, w.clientHeight - 28)), dpr = Math.min(window.devicePixelRatio || 1, 2); cv.style.width = cv.style.height = side + "px"; cv.width = cv.height = Math.round(side * dpr); scale = cv.width / S; draw(); }
+addEventListener("resize", fit); fit(); Auth.ensure(() => lobby.menu(""));
+</script>
+</body>
+</html>

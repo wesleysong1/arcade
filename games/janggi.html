@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>장기 - 우리 반 오락실</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=Gothic+A1:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../lib/arcade.css">
+<style>.dot{width:18px;height:18px;border-radius:50%;flex:none}</style>
+</head>
+<body>
+<div id="app" class="game">
+  <header class="topbar">
+    <nav class="navl" aria-label="이동"><a class="nbtn" id="nav-home" href="../index.html">홈</a><button class="nbtn" id="nav-back" type="button">이전</button></nav>
+    <div class="vs" aria-live="polite"><div class="pl" id="pl1"><i class="dot" style="background:#1f7a4d"></i><span id="n1">초</span></div><span style="color:var(--mist);font-size:1.1rem">대</span><div class="pl" id="pl2"><i class="dot" style="background:#c8322b"></i><span id="n2">한</span></div></div>
+    <div class="navr"><span id="nav-quick"></span><button class="nbtn act" id="pass" type="button" hidden>한 수 쉼</button><button class="nbtn act" id="resign" type="button" hidden>기권</button><button class="nbtn" id="nav-set" type="button">설정</button></div>
+  </header>
+  <div class="wrap" id="wrap"><canvas id="cv" width="640" height="704" aria-label="장기판"></canvas><div class="panel" id="panel"></div></div>
+  <div class="status" id="status" role="status"></div>
+</div>
+<script src="../lib/peerjs.min.js"></script>
+<script src="../lib/auth.js"></script>
+<script src="../lib/room.js"></script>
+<script src="../lib/nav.js"></script>
+<script src="../lib/lobby.js"></script>
+<script>
+// ===== 장기 규칙 (화면 없이도 돌아가는 부분) =====
+// ===RULES-START===
+// 판: 가로 9줄 × 세로 10줄, 칸 번호 = 줄*9 + 칸. 0번 줄이 위(한 진영), 9번 줄이 아래(초 진영).
+// 대문자 초, 소문자 한. K 궁, A 사, R 차, C 포, H 마, E 상, P 졸·병. "." 빈칸
+const ROWS = ["reha.aehr", "....k....", ".c.....c.", "p.p.p.p.p", ".........", ".........", "P.P.P.P.P", ".C.....C.", "....K....", "RHEA.AHER"];
+function newGame(){ return {b:ROWS.join("").split(""), turn:"c", last:null, facing:false, count:0, result:"", reason:""}; }
+const sideOf = p => p === "." ? "" : p === p.toUpperCase() ? "c" : "h", ok = (r, c) => r >= 0 && r < 10 && c >= 0 && c < 9;
+const inPalace = (r, c) => c >= 3 && c <= 5 && (r <= 2 || r >= 7);
+// 궁성 안에서 대각선 길이 지나는 점(가운데와 네 귀)에서 갈 수 있는 대각선 방향
+function palaceDiag(r, c){ if (!inPalace(r, c)) return []; const cr = r <= 2 ? 1 : 8; if (r === cr && c === 4) return [[-1, -1], [-1, 1], [1, -1], [1, 1]]; if (r !== cr && c !== 4) return [[cr - r, 4 - c]]; return []; }
+const ORTH = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+// from 칸의 말이 갈 수 있는 칸들 (자기 궁이 장군에 걸리는지는 따지지 않는다)
+function pieceMoves(b, f){ const p = b[f], side = sideOf(p), t = p.toUpperCase(), r = Math.floor(f / 9), c = f % 9, out = [];
+  const at = (rr, cc) => b[rr * 9 + cc], free = (rr, cc) => ok(rr, cc) && sideOf(at(rr, cc)) !== side, push = (rr, cc) => out.push(rr * 9 + cc);
+  if (t === "K" || t === "A"){ for (const [dr, dc] of ORTH.concat(palaceDiag(r, c))){ const rr = r + dr, cc = c + dc; if (ok(rr, cc) && inPalace(rr, cc) && (rr <= 2) === (r <= 2) && free(rr, cc)) push(rr, cc); } }
+  else if (t === "P"){ const fw = side === "c" ? -1 : 1; for (const [dr, dc] of [[fw, 0], [0, -1], [0, 1]]) if (free(r + dr, c + dc)) push(r + dr, c + dc);
+    for (const [dr, dc] of palaceDiag(r, c)) if (dr === fw && free(r + dr, c + dc)) push(r + dr, c + dc); }
+  else if (t === "H"){ for (const [dr, dc] of ORTH){ const mr = r + dr, mc = c + dc; if (!ok(mr, mc) || at(mr, mc) !== ".") continue; for (const s of [-1, 1]){ const rr = mr + dr + (dr ? 0 : s), cc = mc + dc + (dc ? 0 : s); if (free(rr, cc)) push(rr, cc); } } }
+  else if (t === "E"){ for (const [dr, dc] of ORTH){ const mr = r + dr, mc = c + dc; if (!ok(mr, mc) || at(mr, mc) !== ".") continue; for (const s of [-1, 1]){ const r2 = mr + dr + (dr ? 0 : s), c2 = mc + dc + (dc ? 0 : s); if (!ok(r2, c2) || at(r2, c2) !== ".") continue; const rr = r2 + dr + (dr ? 0 : s), cc = c2 + dc + (dc ? 0 : s); if (free(rr, cc)) push(rr, cc); } } }
+  else if (t === "R"){ for (const [dr, dc] of ORTH){ let rr = r + dr, cc = c + dc; while (ok(rr, cc)){ if (at(rr, cc) === ".") push(rr, cc); else { if (sideOf(at(rr, cc)) !== side) push(rr, cc); break; } rr += dr; cc += dc; } }
+    for (const [dr, dc] of palaceDiag(r, c)){ let rr = r + dr, cc = c + dc; while (ok(rr, cc) && inPalace(rr, cc) && (rr <= 2) === (r <= 2)){ if (at(rr, cc) === ".") push(rr, cc); else { if (sideOf(at(rr, cc)) !== side) push(rr, cc); break; } if (!palaceDiag(rr, cc).some(d => d[0] === dr && d[1] === dc)) break; rr += dr; cc += dc; } } }
+  else if (t === "C"){ const jump = (dr, dc, lim) => { let rr = r + dr, cc = c + dc, over = false; while (ok(rr, cc) && lim(rr, cc)){ const q = at(rr, cc);
+        if (!over){ if (q !== "."){ if (q.toUpperCase() === "C") return; over = true; } } else { if (q === ".") push(rr, cc); else { if (sideOf(q) !== side && q.toUpperCase() !== "C") push(rr, cc); return; } } rr += dr; cc += dc; } };
+    for (const [dr, dc] of ORTH) jump(dr, dc, () => true);
+    const cr = r <= 2 ? 1 : 8; if (inPalace(r, c) && r !== cr && c !== 4) jump(cr - r, 4 - c, (rr, cc) => inPalace(rr, cc) && (rr <= 2) === (r <= 2)); }
+  return out; }
+const kingOf = (b, side) => b.indexOf(side === "c" ? "K" : "k");
+function inCheck(b, side){ const k = kingOf(b, side), opp = side === "c" ? "h" : "c"; for (let f = 0; f < 90; f++) if (sideOf(b[f]) === opp && pieceMoves(b, f).includes(k)) return true; return false; }
+function legalMoves(g){ const out = []; for (let f = 0; f < 90; f++){ if (sideOf(g.b[f]) !== g.turn) continue; for (const t of pieceMoves(g.b, f)){ const b = g.b.slice(); b[t] = b[f]; b[f] = "."; if (!inCheck(b, g.turn)) out.push({f, t}); } } return out; }
+// 두 궁이 같은 세로줄에서 사이에 아무 말 없이 마주 보는가 (빅장)
+function kingsFace(b){ const a = kingOf(b, "h"), z = kingOf(b, "c"); if (a % 9 !== z % 9) return false; for (let i = a + 9; i < z; i += 9) if (b[i] !== ".") return false; return true; }
+// 수를 둔다. m: {f, t} 또는 {pass:true}(한 수 쉼). 둘 수 없으면 null
+function play(g, m){ if (g.result) return null; const side = g.turn, opp = side === "c" ? "h" : "c", b = g.b.slice(); let last = null;
+  if (m.pass){ if (inCheck(b, side)) return null; } else { if (!legalMoves(g).some(x => x.f === m.f && x.t === m.t)) return null; b[m.t] = b[m.f]; b[m.f] = "."; last = [m.f, m.t]; }
+  const n = {b, turn:opp, last, facing:kingsFace(b), count:g.count + 1, result:"", reason:""};
+  if (g.facing && n.facing){ n.result = "d"; n.reason = "빅장 (두 궁이 마주 본 채로 풀지 않음)"; }
+  else if (inCheck(b, opp) && !legalMoves(n).length){ n.result = side; n.reason = "외통 (장군을 피할 수 없음)"; }
+  else if (n.count >= 300){ n.result = "d"; n.reason = "300수를 넘김"; }
+  return n; }
+// ===RULES-END===
+
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d"), $ = id => document.getElementById(id);
+const BW = 640, BH = 704, MX = 40, MY = 40, CX = 70, CY = 69.33, NAME = {c:{K:"楚", A:"士", R:"車", C:"包", H:"馬", E:"象", P:"卒"}, h:{K:"漢", A:"士", R:"車", C:"包", H:"馬", E:"象", P:"兵"}}, HANGUL = {c:{K:"초", A:"사", R:"차", C:"포", H:"마", E:"상", P:"졸"}, h:{K:"한", A:"사", R:"차", C:"포", H:"마", E:"상", P:"병"}}, SKEY = "uriban-arcade-janggi-script", SIZE = {K:31, R:27, C:27, H:27, E:27, A:22, P:22};
+let hanja = true; try { hanja = localStorage.getItem(SKEY) !== "hangul"; } catch (e) {}
+let G = newGame(), MODE = null, cho = "", han = "", names = {c:"초", h:"한"}, mySide = "", sel = -1, moves = [], scale = 1, seq = 0, lastSeq = -1;
+const lobby = Lobby({game:"janggi", title:"<em>장기</em>", panel:$("panel"),
+  settings:[{key:"script", label:"말의 글자 (내 화면에만 적용)", qlabel:"글자", quick:true, choices:[["hanja", "한자 (漢字)", "漢字"], ["hangul", "한글"]], get:() => hanja ? "hanja" : "hangul", set(v){ hanja = v !== "hangul"; try { localStorage.setItem(SKEY, hanja ? "hanja" : "hangul"); } catch (e) {} draw(); }}],
+  desc:"상대 궁을 피할 곳 없이 장군으로 몰면(외통) 이긴다. 초(초록)가 먼저 둔다.",
+  rules:["말을 누르면 갈 수 있는 자리가 점으로 보인다. 그 자리를 누르면 움직인다.", "말에 적힌 한자: 楚·漢 궁, 車 차, 包 포, 馬 마, 象 상, 士 사, 卒·兵 졸과 병. 위쪽 메뉴 줄의 '글자' 토글로 한글과 한자를 바꿔 볼 수 있다.", "자기 궁이 장군에 걸리는 수는 둘 수 없다. 장군이 아닐 때는 '한 수 쉼'을 할 수 있다.", "차림은 양쪽 모두 마상마상이다. 포는 말 하나를 넘어야 움직이고, 포끼리는 넘거나 잡지 못한다.", "두 궁이 마주 보게 되면 빅장이다. 상대가 다음 수에 풀지 않으면 비긴다.", "판마다 초와 한이 바뀐다. 자기 말이 아래쪽에 보인다."],
+  onStart(c){ sel = -1; lastSeq = -1;
+    { MODE = "online"; const ps = c.players, a = ps[c.round % 2], z = ps[1 - c.round % 2]; cho = a.id; han = z.id; names = {c:a.name, h:z.name}; mySide = c.me === cho ? "c" : "h"; G = newGame(); if (c.isHost) send(); sync(); } },
+  onData(d, from){ if (lobby.isHost()){ const side = from === cho ? "c" : "h"; if (d.t === "mv" && G.turn === side){ const n = play(G, d.pass ? {pass:true} : {f:+d.a, t:+d.b}); if (n){ G = n; send(); sync(); } } else if (d.t === "rs" && !G.result){ G.result = side === "c" ? "h" : "c"; G.reason = "기권"; send(); sync(); } }
+    else if (d.t === "st"){ if (d.q <= lastSeq) return; lastSeq = d.q; G = {b:d.b.split(""), turn:d.turn, last:d.last, facing:d.facing, count:d.count, result:d.result, reason:d.reason}; sel = -1; sync(); } },
+  onLeft(id, p){ if (!G.result){ G.result = id === cho ? "h" : "c"; G.reason = (p ? p.name : "상대") + "이(가) 방을 나감"; sync(); } },
+  onLobby(){ MODE = null; }, onExit(){ MODE = null; G = newGame(); sel = -1; sync(); } });
+function send(){ Room.broadcast({t:"st", q:++seq, b:G.b.join(""), turn:G.turn, last:G.last, facing:G.facing, count:G.count, result:G.result, reason:G.reason}); }
+const flip = () => mySide === "h", canPlay = () => MODE && !G.result && G.turn === mySide;
+function sync(){ $("n1").textContent = names.c; $("n2").textContent = names.h; const playing = MODE && !G.result; $("pl1").classList.toggle("on", playing && G.turn === "c"); $("pl2").classList.toggle("on", playing && G.turn === "h");
+  const chk = playing && inCheck(G.b, G.turn); $("resign").hidden = !playing; $("pass").hidden = !(canPlay() && !chk); moves = playing ? legalMoves(G) : []; let s = "";
+  if (playing){ const extra = (chk ? " 장군!" : "") + (G.facing ? " 빅장! 풀지 않으면 비긴다." : ""); s = (G.turn === mySide ? "내 차례다." : names[G.turn] + " 차례를 기다린다.") + " 나는 " + (mySide === "c" ? "초" : "한") + "이다." + extra; }
+  $("status").textContent = s; draw(); if (MODE && G.result) lobby.result(G.result === "d" ? "무승부" : lobby.esc(names[G.result]) + " 승리!", G.reason); }
+function doMove(m){ sel = -1; if (MODE === "online" && !lobby.isHost()){ Room.toHost(m.pass ? {t:"mv", pass:1} : {t:"mv", a:m.f, b:m.t}); draw(); return; } const n = play(G, m); if (n){ G = n; if (MODE === "online") send(); } sync(); }
+const px = i => { let r = Math.floor(i / 9), c = i % 9; if (flip()){ r = 9 - r; c = 8 - c; } return [MX + c * CX, MY + r * CY]; };
+function ptAt(e){ const q = cv.getBoundingClientRect(); let c = Math.round(((e.clientX - q.left) / q.width * BW - MX) / CX), r = Math.round(((e.clientY - q.top) / q.height * BH - MY) / CY); if (c < 0 || c > 8 || r < 0 || r > 9) return -1; if (flip()){ r = 9 - r; c = 8 - c; } return r * 9 + c; }
+cv.addEventListener("click", e => { if (!canPlay()) return; const i = ptAt(e); if (i < 0) return; if (sel >= 0 && moves.some(m => m.f === sel && m.t === i)) return doMove({f:sel, t:i}); sel = sideOf(G.b[i]) === G.turn ? i : -1; draw(); });
+$("pass").addEventListener("click", () => { if (canPlay() && !inCheck(G.b, G.turn)) doMove({pass:true}); });
+$("resign").addEventListener("click", () => { if (!MODE || G.result) return; if (lobby.isHost()){ G.result = mySide === "c" ? "h" : "c"; G.reason = "기권"; send(); sync(); } else Room.toHost({t:"rs"}); });
+function octagon(x, y, r){ ctx.beginPath(); for (let k = 0; k < 8; k++){ const a = Math.PI / 8 + k * Math.PI / 4; ctx[k ? "lineTo" : "moveTo"](x + Math.cos(a) * r, y + Math.sin(a) * r); } ctx.closePath(); }
+function draw(){ ctx.setTransform(scale, 0, 0, scale, 0, 0); ctx.fillStyle = "#e6bd72"; ctx.fillRect(0, 0, BW, BH); ctx.strokeStyle = "#4a3210"; ctx.lineWidth = 1.6;
+  for (let r = 0; r < 10; r++){ ctx.beginPath(); ctx.moveTo(MX, MY + r * CY); ctx.lineTo(MX + 8 * CX, MY + r * CY); ctx.stroke(); } for (let c = 0; c < 9; c++){ ctx.beginPath(); ctx.moveTo(MX + c * CX, MY); ctx.lineTo(MX + c * CX, MY + 9 * CY); ctx.stroke(); }
+  for (const r0 of [0, 7]){ ctx.beginPath(); ctx.moveTo(MX + 3 * CX, MY + r0 * CY); ctx.lineTo(MX + 5 * CX, MY + (r0 + 2) * CY); ctx.moveTo(MX + 5 * CX, MY + r0 * CY); ctx.lineTo(MX + 3 * CX, MY + (r0 + 2) * CY); ctx.stroke(); }
+  if (G.last) for (const i of G.last){ const [x, y] = px(i); ctx.fillStyle = "rgba(255,210,63,.55)"; ctx.beginPath(); ctx.arc(x, y, 33, 0, 7); ctx.fill(); }
+  const chk = MODE && !G.result && inCheck(G.b, G.turn) ? kingOf(G.b, G.turn) : -1; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  for (let i = 0; i < 90; i++){ const p = G.b[i]; if (p === ".") continue; const [x, y] = px(i), t = p.toUpperCase(), s = sideOf(p), R = SIZE[t], col = s === "c" ? "#1f7a4d" : "#c8322b";
+    ctx.fillStyle = "rgba(60,35,5,.35)"; octagon(x + 2, y + 3, R); ctx.fill(); ctx.fillStyle = i === sel ? "#fff3c4" : i === chk ? "#ffc9c4" : "#f6ecd2"; octagon(x, y, R); ctx.fill(); ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.stroke();
+    ctx.fillStyle = col; if (hanja){ ctx.font = "700 " + (R > 28 ? 33 : R > 24 ? 29 : 23) + "px 'Batang','바탕','Noto Serif KR','Nanum Myeongjo','AppleMyungjo','Malgun Gothic','Noto Sans CJK KR',serif"; ctx.fillText(NAME[s][t], x, y + 1); }
+    else { ctx.font = (R > 28 ? 30 : R > 24 ? 26 : 21) + "px 'Do Hyeon','Malgun Gothic',sans-serif"; ctx.fillText(HANGUL[s][t], x, y + 2); } }
+  if (sel >= 0) for (const m of moves){ if (m.f !== sel) continue; const [x, y] = px(m.t); if (G.b[m.t] === "."){ ctx.fillStyle = "rgba(20,30,70,.5)"; ctx.beginPath(); ctx.arc(x, y, 10, 0, 7); ctx.fill(); } else { ctx.strokeStyle = "#2b63ff"; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(x, y, 34, 0, 7); ctx.stroke(); } } }
+function fit(){ const w = $("wrap"), hh = Math.max(260, Math.min(w.clientHeight - 28, (w.clientWidth - 28) * BH / BW)), dpr = Math.min(window.devicePixelRatio || 1, 2); cv.style.height = hh + "px"; cv.style.width = hh * BW / BH + "px"; cv.width = Math.round(hh * BW / BH * dpr); cv.height = Math.round(hh * dpr); scale = cv.width / BW; draw(); }
+addEventListener("resize", fit); fit(); Auth.ensure(() => lobby.menu(""));
+</script>
+</body>
+</html>

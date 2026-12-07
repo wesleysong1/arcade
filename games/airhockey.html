@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>에어하키 - 우리 반 오락실</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=Gothic+A1:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../lib/arcade.css">
+<style>
+/* 배치: 맨 위 메뉴 줄 가운데에 점수판, 그 아래 화면을 가득 채우는 얼음색 경기대, 맨 아래 조작 안내 한 줄 */
+:root{--ice:#eef6fb}
+.wrap canvas{box-shadow:none}
+.table{position:relative;border:12px solid var(--rail);border-radius:26px;box-shadow:0 0 0 2px #3a4fa8,0 20px 50px rgba(0,0,0,.55);line-height:0;background:var(--ice)}
+.panel{line-height:1.5}
+.topbar .vs .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:8em}
+.topbar .score .a{color:var(--red)} .topbar .score .b{color:#6f97ff}
+</style>
+</head>
+<body>
+<div id="app" class="game">
+  <header class="topbar">
+    <nav class="navl" aria-label="이동"><a class="nbtn" id="nav-home" href="../index.html">홈</a><button class="nbtn" id="nav-back" type="button">이전</button></nav>
+    <div class="vs" aria-live="polite"><i class="dot" style="background:var(--red)"></i><span class="nm" id="nm0">빨강</span><div class="score" aria-label="점수"><span class="a" id="s0">0</span><i>:</i><span class="b" id="s1">0</span></div><span class="nm" id="nm1">파랑</span><i class="dot" style="background:var(--blue)"></i></div>
+    <div class="navr"><span id="nav-quick"></span><button class="nbtn act" id="bpause" type="button" hidden>일시정지</button><button class="nbtn" id="nav-set" type="button">설정</button></div>
+  </header>
+  <div class="wrap" id="wrap">
+    <div class="table" id="table">
+      <canvas id="cv" width="1000" height="560" tabindex="-1" aria-label="에어하키 경기대"></canvas>
+    </div>
+    <div class="panel" id="panel"></div>
+  </div>
+  <div class="status" id="status" role="status"></div>
+</div>
+<script src="../lib/peerjs.min.js"></script>
+<script src="../lib/auth.js"></script>
+<script src="../lib/room.js"></script>
+<script src="../lib/nav.js"></script>
+<script src="../lib/lobby.js"></script>
+<script>
+// ===== 물리와 규칙 (화면 없이도 돌아가는 부분) =====
+// ===PHYS-START===
+const W = 1000, H = 560, PR = 22, MR = 42, GOAL = 210, VMAX = 1500, MOUTH = GOAL / 2 - PR * 0.4;
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+function newWorld(){ return {puck:{x:W / 2, y:H / 2, vx:0, vy:0, inGoal:0}, m:[{x:140, y:H / 2, vx:0, vy:0}, {x:W - 140, y:H / 2, vx:0, vy:0}], score:[0, 0]}; }
+function serve(w, toSide){ w.puck = {x:W / 2 + (toSide === 0 ? -170 : toSide === 1 ? 170 : 0), y:H / 2, vx:0, vy:0, inGoal:0};
+  w.m[0] = {x:140, y:H / 2, vx:0, vy:0}; w.m[1] = {x:W - 140, y:H / 2, vx:0, vy:0}; }
+function bounds(side){ return side === 0 ? [MR, W / 2 - MR] : [W / 2 + MR, W - MR]; }
+// inp: {type:"keys", ax, ay} | {type:"target", x, y, max} | {type:"remote", x, y, vx, vy} (상대 노트북이 보내온 위치)
+function moveMallet(m, side, inp, dt){ const ox = m.x, oy = m.y, b = bounds(side);
+  if (inp.type === "keys"){ const ACC = 6500, MAXV = 900;
+    if (inp.ax || inp.ay){ const l = Math.hypot(inp.ax, inp.ay); m.vx += inp.ax / l * ACC * dt; m.vy += inp.ay / l * ACC * dt; }
+    if (!inp.ax) m.vx *= Math.pow(0.0008, dt); if (!inp.ay) m.vy *= Math.pow(0.0008, dt);
+    const s = Math.hypot(m.vx, m.vy); if (s > MAXV){ m.vx *= MAXV / s; m.vy *= MAXV / s; }
+    m.x += m.vx * dt; m.y += m.vy * dt;
+    const cx = clamp(m.x, b[0], b[1]), cy = clamp(m.y, MR, H - MR); if (cx !== m.x) m.vx = 0; if (cy !== m.y) m.vy = 0; m.x = cx; m.y = cy; return; }
+  const dx = inp.x - m.x, dy = inp.y - m.y, d = Math.hypot(dx, dy), max = (inp.type === "remote" ? 3000 : inp.max || 2600) * dt;
+  if (d <= max){ m.x = inp.x; m.y = inp.y; } else { m.x += dx / d * max; m.y += dy / d * max; }
+  m.x = clamp(m.x, b[0], b[1]); m.y = clamp(m.y, MR, H - MR);
+  if (inp.type === "remote"){ m.vx = clamp(inp.vx || 0, -1200, 1200); m.vy = clamp(inp.vy || 0, -1200, 1200); } else { m.vx = (m.x - ox) / dt; m.vy = (m.y - oy) / dt; } }
+// 한 걸음 진행. 돌려주는 값: null, {hit}, {wall}, {goal: 득점한 쪽}
+function step(w, inputs, dt){ moveMallet(w.m[0], 0, inputs[0], dt); moveMallet(w.m[1], 1, inputs[1], dt);
+  const p = w.puck, R = PR + MR; let ev = null;
+  const f = 1 - 0.22 * dt; p.vx *= f; p.vy *= f; p.x += p.vx * dt; p.y += p.vy * dt;
+  for (let i = 0; i < 2; i++){ const m = w.m[i]; let dx = p.x - m.x, dy = p.y - m.y, d = Math.hypot(dx, dy);
+    if (d < R){ if (d < 1e-6){ dx = i === 0 ? 1 : -1; dy = 0; d = 1; } const nx = dx / d, ny = dy / d, vn = (p.vx - m.vx) * nx + (p.vy - m.vy) * ny;
+      if (vn < 0){ p.vx -= 1.9 * vn * nx; p.vy -= 1.9 * vn * ny; ev = {hit:Math.min(1, -vn / 900)}; } p.x = m.x + nx * R; p.y = m.y + ny * R; } }
+  // 두 말렛 사이에 끼면 옆으로 튕겨 나온다
+  { const a = w.m[0], b = w.m[1]; if (Math.hypot(p.x - a.x, p.y - a.y) < R - 0.5 && Math.hypot(p.x - b.x, p.y - b.y) < R + 0.5){ const lx = b.x - a.x, ly = b.y - a.y, l = Math.hypot(lx, ly) || 1, nx = -ly / l, ny = lx / l;
+      let sg = Math.sign((p.x - a.x) * nx + (p.y - a.y) * ny); if (!sg) sg = (p.y < H / 2 ? 1 : -1) * (ny >= 0 ? 1 : -1); p.vx = nx * sg * 700; p.vy = ny * sg * 700; p.x += nx * sg * 6; p.y += ny * sg * 6; ev = ev || {hit:0.5}; } }
+  const s = Math.hypot(p.vx, p.vy); if (s > VMAX){ p.vx *= VMAX / s; p.vy *= VMAX / s; }
+  const E = 0.93;
+  if (!p.inGoal){ if (p.x < PR && Math.abs(p.y - H / 2) < MOUTH) p.inGoal = -1; else if (p.x > W - PR && Math.abs(p.y - H / 2) < MOUTH) p.inGoal = 1; }
+  else if ((p.inGoal < 0 && p.x >= PR) || (p.inGoal > 0 && p.x <= W - PR)) p.inGoal = 0;
+  if (p.inGoal){ if (Math.abs(p.y - H / 2) > MOUTH){ p.y = H / 2 + Math.sign(p.y - H / 2) * MOUTH; p.vy = -p.vy * 0.5; }
+    if (p.x < -PR) return {goal:1}; if (p.x > W + PR) return {goal:0}; }
+  else { if (p.x < PR){ p.x = PR; if (p.vx < 0){ p.vx = -p.vx * E; ev = ev || {wall:1}; } } else if (p.x > W - PR){ p.x = W - PR; if (p.vx > 0){ p.vx = -p.vx * E; ev = ev || {wall:1}; } }
+    if (p.y < PR){ p.y = PR; if (p.vy < 0){ p.vy = -p.vy * E; ev = ev || {wall:1}; } } else if (p.y > H - PR){ p.y = H - PR; if (p.vy > 0){ p.vy = -p.vy * E; ev = ev || {wall:1}; } }
+    // 퍽이 벽과 말렛 사이에 끼면 말렛이 물러난다
+    for (let i = 0; i < 2; i++){ const m = w.m[i], dx = p.x - m.x, dy = p.y - m.y, d = Math.hypot(dx, dy); if (d < R && d > 1e-6){ const b = bounds(i); m.x = clamp(p.x - dx / d * R, b[0], b[1]); m.y = clamp(p.y - dy / d * R, MR, H - MR); } } }
+  return ev; }
+// 컴퓨터 상대: 퍽이 자기 진영에 오면 골대 쪽으로 돌아 들어가서 쳐 낸다 (aim: -1~1, 겨냥을 조금씩 흔드는 값)
+function aiInput(w, side, lvl, aim){ const p = w.puck, m = w.m[side], dir = side === 1 ? 1 : -1, sp = [380, 600, 860][lvl];
+  const mine = side === 1 ? p.x > W / 2 - 10 : p.x < W / 2 + 10; let tx, ty;
+  const back = side === 1 ? W - MR : MR, nearWall = side === 1 ? p.x > W - 62 : p.x < 62;
+  if (mine && nearWall){ tx = back; ty = p.y; }
+  else if (mine){ if ((m.x - p.x) * dir > 14){ tx = p.x - dir * 12; ty = p.y + (aim || 0) * 26; } else { tx = p.x + dir * 95; ty = p.y + (p.y < H / 2 ? 75 : -75); } }
+  else { tx = side === 1 ? W - 150 : 150; ty = H / 2 + (p.y - H / 2) * [0.35, 0.5, 0.65][lvl]; }
+  return {type:"target", x:tx, y:ty, max:sp}; }
+// ===PHYS-END===
+
+// ===== 화면과 조작 =====
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d"), $ = id => document.getElementById(id);
+// 내 조작: "keys"(키보드) 또는 "mouse"(마우스·터치패드 포인터). 들어올 때 고르고, 게임 도중에도 위쪽 토글이나 C 키로 바꾼다
+const CKEY = "uriban-arcade-ah-ctrl", MKEY = "uriban-arcade-ah-mute"; let myCtrl = "keys", muted = false; try { myCtrl = localStorage.getItem(CKEY) === "mouse" ? "mouse" : "keys"; muted = localStorage.getItem(MKEY) === "1"; } catch (e) {}
+function setCtrl(v){ myCtrl = v === "mouse" ? "mouse" : "keys"; try { localStorage.setItem(CKEY, myCtrl); } catch (e) {} mouse.on = false; for (const k in keys) keys[k] = false; hud(); }
+let Wd = newWorld(), MODE = null, state = "idle", tState = 0, winner = -1, lastGoal = -1, flash = 0, AC = null, lastBeep = 0, scale = 1, hitCount = 0, target = 7, names = ["빨강", "파랑"], why = "";
+const LC = {lvl:1}, keys = {}, touch = {}, mouse = {on:false, x:W - 140, y:H / 2};
+const NET = {remote:{x:W - 140, y:H / 2, vx:0, vy:0, t:0}, snap:null, snapAt:0, sendAt:0, seq:0, lastSeq:-1, hc:0}, GM = {x:W - 140, y:H / 2, vx:0, vy:0};
+let aim = 0; setInterval(() => { aim = Math.random() * 2 - 1; }, 350);
+const TARGET = {key:"target", label:"목표 점수", choices:[[5, "5점"], [7, "7점"], [10, "10점"]], def:7};
+const lobby = Lobby({game:"airhockey", title:"<em>에어하키</em>", panel:$("panel"), reliable:false,
+  modes:[["online", "온라인 대전"], ["solo", "혼자 연습 (컴퓨터와)"]],
+  settings:[{key:"ctrl", label:"내 조작", qlabel:"조작", quick:true, entry:true, hint:"게임 도중에도 위쪽 '조작' 토글이나 C 키로 바꿀 수 있다.", choices:[["keys", "키보드", "키보드"], ["mouse", "마우스·터치패드", "마우스"]], get:() => myCtrl, set:setCtrl},
+    {key:"snd", label:"소리", choices:[["on", "켜기"], ["off", "끄기"]], get:() => muted ? "off" : "on", set(v){ muted = v === "off"; try { localStorage.setItem(MKEY, muted ? "1" : "0"); } catch (e) {} }}],
+  desc:"말렛으로 퍽을 쳐서 상대 골대에 넣는다. 먼저 목표 점수를 내면 이긴다.",
+  rules:["말렛을 움직여 퍽을 친다. 말렛은 자기 진영 안에서만 움직인다.", "조작은 두 가지다. 키보드는 W A S D나 방향키로 움직이고, 마우스·터치패드는 포인터를 따라 말렛이 움직인다.", "퍽이 상대 골대에 들어가면 1점이다. 골을 먹은 쪽 진영에서 다시 시작한다.", "온라인에서는 방장이 빨강(왼쪽), 들어온 사람이 파랑(오른쪽)이다."],
+  opts:{online:[TARGET], solo:[{key:"lvl", label:"컴퓨터 실력", choices:[[0, "쉬움"], [1, "보통"], [2, "어려움"]], def:1}, TARGET]},
+  onStart(c){ audioOn(); target = +c.opt.target || 7; winner = -1; lastGoal = -1; why = ""; NET.snap = null; NET.lastSeq = -1; NET.remote = {x:W - 140, y:H / 2, vx:0, vy:0, t:0}; hitCount = 0; mouse.on = false;
+    if (c.local){ MODE = "solo"; LC.lvl = c.opt.lvl != null ? +c.opt.lvl : 1; const u = Auth.get(); names = [u ? u.name : "빨강", "컴퓨터"]; }
+    else { MODE = c.isHost ? "host" : "guest"; names = [c.players[0].name, c.players[1].name]; }
+    Wd = newWorld(); serve(Wd, Math.random() < 0.5 ? 0 : 1); GM.x = W - 140; GM.y = H / 2; GM.vx = GM.vy = 0; state = "count"; tState = 2.4; hud(); cv.focus(); },
+  onData(d){ const now = performance.now(); if (MODE === "host" && d.t === "i") NET.remote = {x:+d.x || 0, y:+d.y || 0, vx:+d.vx || 0, vy:+d.vy || 0, t:now}; else if (MODE === "guest" && d.t === "s"){ if (d.q <= NET.lastSeq) return; NET.lastSeq = d.q; NET.snap = d; NET.snapAt = now; } },
+  onLeft(id, p){ if (MODE === "host" && state !== "over"){ why = (p ? p.name : "상대") + "이(가) 방을 나가서 경기를 끝냈다."; winner = -2; state = "over"; showOver(); } },
+  onLobby(){ MODE = null; state = "idle"; NET.snap = null; hud(); }, onExit(){ MODE = null; state = "idle"; NET.snap = null; Wd = newWorld(); names = ["빨강", "파랑"]; hud(); } });
+const mineCtrl = () => myCtrl === "mouse" ? "mouse" : "both";
+function ctrl(side){ if (side === 0) return mineCtrl(); return MODE === "host" ? "remote" : "ai"; }
+function keyInput(c){ const ax = d => (c !== "arrows" && keys[d[0]] ? 1 : 0) + (c !== "wasd" && keys[d[1]] ? 1 : 0) > 0 ? 1 : 0;
+  return {type:"keys", ax:ax(["KeyD", "ArrowRight"]) - ax(["KeyA", "ArrowLeft"]), ay:ax(["KeyS", "ArrowDown"]) - ax(["KeyW", "ArrowUp"])}; }
+function localInput(c, side){ const t = Object.values(touch).find(v => v.side === side); if (t) return {type:"target", x:t.x, y:t.y};
+  if (c === "mouse") return mouse.on ? {type:"target", x:mouse.x, y:mouse.y} : {type:"keys", ax:0, ay:0}; return keyInput(c); }
+function inputFor(side){ const c = ctrl(side); if (c === "ai") return aiInput(Wd, side, LC.lvl, aim);
+  if (c === "remote"){ const r = NET.remote, age = Math.min(0.06, (performance.now() - r.t) / 1000); return {type:"remote", x:r.x + r.vx * age, y:r.y + r.vy * age, vx:r.vx, vy:r.vy}; }
+  return localInput(c, side); }
+function beep(f, dur, vol, type){ if (muted || !AC) return; const now = performance.now(); if (now - lastBeep < 35) return; lastBeep = now;
+  try { const o = AC.createOscillator(), g = AC.createGain(); o.type = type || "triangle"; o.frequency.value = f; g.gain.setValueAtTime(vol, AC.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, AC.currentTime + dur); o.connect(g); g.connect(AC.destination); o.start(); o.stop(AC.currentTime + dur); } catch (e) {} }
+function goalSound(){ beep(660, 0.18, 0.2, "square"); setTimeout(() => beep(880, 0.3, 0.2, "square"), 170); }
+function audioOn(){ if (!AC){ try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { AC = null; } } }
+function hud(){ $("s0").textContent = Wd.score[0]; $("s1").textContent = Wd.score[1]; $("nm0").textContent = names[0]; $("nm1").textContent = names[1];
+  $("status").textContent = !MODE ? "" : (MODE === "guest" ? "나는 파랑(오른쪽). " : "나는 빨강(왼쪽). ") + (myCtrl === "mouse" ? "포인터를 따라 말렛이 움직인다." : "W A S D나 방향키로 말렛을 움직인다.") + " C 키: 조작 바꾸기" + (MODE === "solo" ? " · Esc: 일시정지" : "");
+  $("bpause").hidden = !(MODE === "solo" && (state === "play" || state === "count")); }
+function showOver(){ lobby.result(winner === -2 ? "경기 중단" : lobby.esc(names[winner]) + " 승리!", why || Wd.score[0] + " : " + Wd.score[1]); }
+function pause(){ if (MODE === "solo" && (state === "play" || state === "count")){ state = "paused"; lobby.card(`<h2>일시정지</h2><p>${Wd.score[0]} : ${Wd.score[1]}</p><div class="row"><button class="btn" id="bresume">계속하기</button><button class="btn ghost" data-lb="leave">그만하기</button></div>`); $("bresume").focus(); hud(); } }
+function resume(){ if (state === "paused"){ lobby.hide(); state = "count"; tState = 1.2; hud(); cv.focus(); } }
+
+// 그리기
+function mallet(m, col, dark){ ctx.fillStyle = "rgba(20,30,70,.22)"; ctx.beginPath(); ctx.arc(m.x + 3, m.y + 5, MR, 0, 7); ctx.fill();
+  ctx.fillStyle = col; ctx.beginPath(); ctx.arc(m.x, m.y, MR, 0, 7); ctx.fill(); ctx.strokeStyle = dark; ctx.lineWidth = 4; ctx.stroke();
+  ctx.fillStyle = dark; ctx.beginPath(); ctx.arc(m.x, m.y, MR * 0.52, 0, 7); ctx.fill(); ctx.fillStyle = col; ctx.beginPath(); ctx.arc(m.x - 3, m.y - 4, MR * 0.34, 0, 7); ctx.fill(); }
+function draw(){ ctx.setTransform(scale, 0, 0, scale, 0, 0); ctx.fillStyle = "#eef6fb"; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "rgba(255,75,75,.07)"; ctx.fillRect(0, 0, W / 2, H); ctx.fillStyle = "rgba(43,99,255,.07)"; ctx.fillRect(W / 2, 0, W / 2, H);
+  ctx.strokeStyle = "#9cc3f5"; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(W / 2, H / 2, 86, 0, 7); ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, H / 2, GOAL / 2 + 34, -Math.PI / 2, Math.PI / 2); ctx.stroke(); ctx.beginPath(); ctx.arc(W, H / 2, GOAL / 2 + 34, Math.PI / 2, Math.PI * 1.5); ctx.stroke();
+  ctx.strokeStyle = "#ff9a9a"; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(W / 2, 0); ctx.lineTo(W / 2, H); ctx.stroke();
+  ctx.fillStyle = "#9cc3f5"; ctx.beginPath(); ctx.arc(W / 2, H / 2, 9, 0, 7); ctx.fill();
+  const g0 = flash > 0 && lastGoal === 1, g1 = flash > 0 && lastGoal === 0;
+  ctx.fillStyle = g0 ? "#ffd23f" : "#12183a"; ctx.fillRect(0, H / 2 - GOAL / 2, 9, GOAL); ctx.fillStyle = g1 ? "#ffd23f" : "#12183a"; ctx.fillRect(W - 9, H / 2 - GOAL / 2, 9, GOAL);
+  const p = Wd.puck; ctx.fillStyle = "rgba(20,30,70,.22)"; ctx.beginPath(); ctx.arc(p.x + 2, p.y + 4, PR, 0, 7); ctx.fill();
+  ctx.fillStyle = "#151a2e"; ctx.beginPath(); ctx.arc(p.x, p.y, PR, 0, 7); ctx.fill(); ctx.strokeStyle = "#ffd23f"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(p.x, p.y, PR * 0.55, 0, 7); ctx.stroke();
+  mallet(Wd.m[0], "#ff4b4b", "#a81d1d"); mallet(Wd.m[1], "#2b63ff", "#13339c");
+  let big = ""; if (state === "count") big = tState > 1.8 ? "준비" : String(Math.max(1, Math.ceil(tState / 0.6))); else if (state === "goal") big = "골!";
+  if (big){ ctx.font = "160px 'Do Hyeon','Malgun Gothic',sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineWidth = 10; ctx.strokeStyle = "#fff"; ctx.strokeText(big, W / 2, H / 2 + 6); ctx.fillStyle = state === "goal" ? (lastGoal === 0 ? "#ff4b4b" : "#2b63ff") : "#12183a"; ctx.fillText(big, W / 2, H / 2 + 6); } }
+function fit(){ const wrap = $("wrap"), aw = wrap.clientWidth - 24, ah = wrap.clientHeight - 24; let cw = Math.max(260, Math.min(aw, ah * W / H)); const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  cv.style.width = cw + "px"; cv.style.height = cw * H / W + "px"; cv.width = Math.round(cw * dpr); cv.height = Math.round(cw * H / W * dpr); scale = cv.width / W; draw(); }
+
+// 진행
+let last = 0; const r1 = v => Math.round(v * 10) / 10;
+// 들어온 쪽: 방장이 보내 주는 상태를 그리고, 내 말렛 위치만 보낸다
+function guestFrame(dt, now){ const s = NET.snap; if (!s) return; const prev = state;
+  if (s.sc[0] !== Wd.score[0] || s.sc[1] !== Wd.score[1]){ if (s.sc[0] + s.sc[1] > Wd.score[0] + Wd.score[1]){ flash = 1; goalSound(); } Wd.score = [s.sc[0], s.sc[1]]; }
+  if (s.hc !== NET.hc){ NET.hc = s.hc; if (s.ph === "play") beep(420, 0.05, 0.1); }
+  state = s.ph; tState = s.ts; winner = s.w; lastGoal = s.lg; why = s.why || ""; const age = Math.min(0.1, (now - NET.snapAt) / 1000), p = Wd.puck; p.vx = s.p[2]; p.vy = s.p[3];
+  if (state === "play"){ p.x = clamp(s.p[0] + s.p[2] * age, -PR * 2, W + PR * 2); p.y = clamp(s.p[1] + s.p[3] * age, PR, H - PR); } else { p.x = s.p[0]; p.y = s.p[1]; }
+  Wd.m[0].x = s.a[0]; Wd.m[0].y = s.a[1];
+  if (state === "play"){ const n = Math.max(1, Math.round(dt * 360)), h = dt / n, inp = localInput(mineCtrl(), 1); for (let i = 0; i < n; i++) moveMallet(GM, 1, inp, h); if (Math.hypot(GM.x - s.b[0], GM.y - s.b[1]) > 90){ GM.x = s.b[0]; GM.y = s.b[1]; } }
+  else { GM.x = s.b[0]; GM.y = s.b[1]; GM.vx = GM.vy = 0; mouse.on = false; }
+  Wd.m[1].x = GM.x; Wd.m[1].y = GM.y; if (prev !== state || state === "count") hud(); if (prev !== state && state === "over") showOver();
+  if (now - NET.sendAt >= (state === "play" ? 15 : 100)){ NET.sendAt = now; Room.toHost({t:"i", x:r1(GM.x), y:r1(GM.y), vx:Math.round(GM.vx), vy:Math.round(GM.vy)}); } }
+function hostSend(now, force){ if (!force && now - NET.sendAt < (state === "over" ? 100 : 15)) return; NET.sendAt = now; const p = Wd.puck;
+  Room.broadcast({t:"s", q:++NET.seq, ph:state, ts:r1(tState), p:[r1(p.x), r1(p.y), Math.round(p.vx), Math.round(p.vy)], a:[r1(Wd.m[0].x), r1(Wd.m[0].y)], b:[r1(Wd.m[1].x), r1(Wd.m[1].y)], sc:Wd.score, w:winner, lg:lastGoal, hc:hitCount, why}); }
+function frame(t){ const dt = Math.min(0.05, (t - last) / 1000 || 0), now = performance.now(); last = t; if (flash > 0) flash -= dt;
+  if (MODE === "guest"){ guestFrame(dt, now); draw(); return requestAnimationFrame(frame); }
+  if (MODE){ if (state === "count"){ tState -= dt; if (tState <= 0) state = "play"; hud(); }
+    else if (state === "goal"){ tState -= dt; if (tState <= 0){ if (winner >= 0){ state = "over"; if (MODE === "host") hostSend(now, true); showOver(); } else { serve(Wd, 1 - lastGoal); mouse.on = false; state = "count"; tState = 1.2; } hud(); } }
+    else if (state === "play"){ const n = Math.max(1, Math.round(dt * 360)), h = dt / n;
+      for (let i = 0; i < n; i++){ const ev = step(Wd, [inputFor(0), inputFor(1)], h); if (!ev) continue;
+        if (ev.goal != null){ Wd.score[ev.goal]++; lastGoal = ev.goal; flash = 1; state = "goal"; tState = 1.3; if (Wd.score[ev.goal] >= target) winner = ev.goal; goalSound(); hud(); break; }
+        hitCount++; if (ev.hit) beep(300 + ev.hit * 500, 0.06, 0.12); else if (ev.wall) beep(180, 0.04, 0.06); } }
+    if (MODE === "host" && state !== "idle" && Room.state === "game") hostSend(now); }
+  draw(); requestAnimationFrame(frame); }
+
+// 입력
+const GAMEKEYS = ["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+addEventListener("keydown", e => { if (e.target && e.target.tagName === "INPUT") return;
+  if (GAMEKEYS.includes(e.code)){ keys[e.code] = true; if (MODE && (state === "play" || state === "count")) e.preventDefault(); }
+  if (e.code === "KeyC" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey){ setCtrl(myCtrl === "mouse" ? "keys" : "mouse"); Nav.refresh(); }
+  if (e.code === "Escape" || e.code === "KeyP"){ if (state === "paused") resume(); else pause(); } });
+addEventListener("keyup", e => { if (GAMEKEYS.includes(e.code)) keys[e.code] = false; });
+addEventListener("blur", () => { for (const k in keys) keys[k] = false; if (state === "play") pause(); });
+function toWorld(e){ const r = cv.getBoundingClientRect(); return {x:(e.clientX - r.left) / r.width * W, y:(e.clientY - r.top) / r.height * H}; }
+cv.addEventListener("pointerdown", e => { if (e.pointerType === "mouse") return; e.preventDefault(); const q = toWorld(e); touch[e.pointerId] = {side:MODE === "guest" ? 1 : 0, x:q.x, y:q.y}; try { cv.setPointerCapture(e.pointerId); } catch (err) {} });
+cv.addEventListener("pointermove", e => { const q = toWorld(e); if (e.pointerType === "mouse"){ mouse.on = true; mouse.x = q.x; mouse.y = q.y; return; } const t = touch[e.pointerId]; if (t){ t.x = q.x; t.y = q.y; } });
+const endTouch = e => { delete touch[e.pointerId]; }; cv.addEventListener("pointerup", endTouch); cv.addEventListener("pointercancel", endTouch);
+document.addEventListener("click", e => { if (e.target.id === "bresume") resume(); });
+$("bpause").addEventListener("click", pause);
+addEventListener("resize", fit);
+fit(); hud(); Auth.ensure(() => lobby.menu("")); requestAnimationFrame(frame);
+</script>
+</body>
+</html>

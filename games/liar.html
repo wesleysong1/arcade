@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>라이어게임 - 우리 반 오락실</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=Gothic+A1:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../lib/arcade.css">
+<style>
+.secret{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.secret .word{font-family:var(--display);font-size:clamp(2rem,7vw,3.2rem);line-height:1.1;color:var(--gold)}
+.secret .word.liar{color:var(--red)}
+.order{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;list-style:none;padding:0}
+.order li{border:1.5px solid #4a5fb8;border-radius:999px;padding:5px 14px;font-family:var(--display);font-size:1.15rem}
+.order li.now{background:var(--gold);border-color:var(--gold);color:#1b1503}
+.order li.done{opacity:.5}
+.tally{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px}
+.tally li{display:flex;align-items:center;gap:10px;background:#0a1028;border-radius:10px;padding:8px 12px}
+.tally .nm{font-family:var(--display);font-size:1.2rem;min-width:5em}
+.tally .bar{height:14px;border-radius:7px;background:var(--blue)}
+.tally li.liar .bar{background:var(--red)}
+.board.liar{flex-direction:row;align-items:stretch;overflow:hidden;max-width:1100px}
+.board.liar #board{flex:1.25;min-width:0;overflow:auto;display:flex;flex-direction:column;gap:12px}
+.talk{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
+.talk[hidden]{display:none}
+.chatlog{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:5px;align-content:start;flex:1;min-height:0;overflow:auto}
+.chatlog li{background:#0a1028;border-radius:10px;padding:6px 12px;overflow-wrap:anywhere}
+.chatlog li b{font-family:var(--display);font-weight:400;font-size:1.1rem;margin-right:6px}
+.chatlog li.d{border-left:4px solid var(--gold)}
+.chatlog li.d i{font-style:normal;font-size:.75rem;color:#1b1503;background:var(--gold);border-radius:6px;padding:1px 6px;margin-right:6px}
+.chatlog li.s{color:var(--mist);font-size:.9rem;text-align:center;background:transparent}
+.sayrow{display:flex;gap:8px;margin-top:10px}
+.sayrow input{flex:1;min-width:0;background:#0a1028;border:1.5px solid #4a5fb8;border-radius:10px;padding:10px 12px;font-size:1.05rem;color:#fff}
+.sayrow input:disabled{opacity:.55}
+@media (max-width:820px){.board.liar{flex-direction:column;overflow:auto}.board.liar #board{flex:none;overflow:visible}.talk{flex:none}.chatlog{max-height:240px}}
+</style>
+</head>
+<body>
+<div id="app" class="game">
+  <header class="topbar"><nav class="navl" aria-label="이동"><a class="nbtn" id="nav-home" href="../index.html">홈</a><button class="nbtn" id="nav-back" type="button">이전</button></nav><div class="vs"><span>라이어게임</span></div><div class="navr"><span id="nav-quick"></span><button class="nbtn" id="nav-set" type="button">설정</button></div></header>
+  <div class="wrap" id="wrap" style="place-items:stretch center"><div class="board liar"><div id="board"></div><div class="box talk" id="logbox" hidden><h3>설명과 대화</h3><ul class="chatlog" id="chatlog" aria-live="polite"></ul><form class="sayrow" id="sayform"><input id="say" maxlength="60" autocomplete="off" aria-label="보낼 말" disabled><button class="btn small" id="saybtn" type="submit" disabled>보내기</button></form></div></div><div class="panel" id="panel"></div></div>
+  <div class="status" id="status" role="status"></div>
+</div>
+<script src="../lib/peerjs.min.js"></script>
+<script src="../lib/auth.js"></script>
+<script src="../lib/room.js"></script>
+<script src="../lib/nav.js"></script>
+<script src="../lib/lobby.js"></script>
+<script>
+// ===== 규칙 (화면 없이도 돌아가는 부분) =====
+// ===RULES-START===
+const BANK = {
+  "음식":["떡볶이", "김밥", "라면", "치킨", "피자", "햄버거", "짜장면", "삼겹살", "비빔밥", "냉면", "돈가스", "마라탕"],
+  "동물":["강아지", "고양이", "호랑이", "코끼리", "기린", "펭귄", "토끼", "돌고래", "원숭이", "판다", "독수리", "거북이"],
+  "장소":["도서관", "영화관", "편의점", "놀이공원", "수영장", "병원", "공항", "노래방", "바닷가", "지하철역", "운동장", "박물관"],
+  "직업":["교사", "의사", "요리사", "경찰관", "소방관", "가수", "운동선수", "유튜버", "판사", "간호사", "건축가", "기자"],
+  "운동":["축구", "농구", "야구", "배구", "수영", "탁구", "배드민턴", "태권도", "볼링", "스케이트", "줄넘기", "양궁"],
+  "학교":["급식", "체육대회", "수학여행", "시험", "방학", "동아리", "교복", "칠판", "사물함", "종례", "수행평가", "졸업식"],
+  "물건":["우산", "안경", "시계", "가방", "휴대폰", "이어폰", "텀블러", "필통", "거울", "선풍기", "리모컨", "칫솔"]};
+function shuffled(a, rnd){ const b = a.slice(); for (let i = b.length - 1; i > 0; i--){ const j = Math.floor(rnd() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; }
+// 새 판: 주제와 제시어, 라이어, 말하는 순서를 정한다. cat이 "랜덤"이면 주제도 뽑는다
+function newRound(pids, cat, rounds, rnd){ const cats = Object.keys(BANK), c = BANK[cat] ? cat : cats[Math.floor(rnd() * cats.length)], word = BANK[c][Math.floor(rnd() * BANK[c].length)];
+  const options = shuffled([word].concat(shuffled(BANK[c].filter(w => w !== word), rnd).slice(0, 7)), rnd);
+  return {phase:"explain", cat:c, word, liar:pids[Math.floor(rnd() * pids.length)], order:shuffled(pids, rnd), turn:0, total:pids.length * rounds, votes:{}, done:{}, log:[], options, guess:"", caught:false, winner:"", note:""}; }
+const clean = t => String(t == null ? "" : t).replace(/\s+/g, " ").trim().slice(0, 60);
+function say(L, k, id, x){ L.log.push({k, id, x}); if (L.log.length > 80) L.log.shift(); }
+// 설명이 모두 끝나면 토론으로 넘어간다
+function nextTurn(L){ if (L.phase !== "explain") return; L.turn++; if (L.turn >= L.total){ L.phase = "discuss"; say(L, "s", "", "설명이 끝났다. 누가 라이어인지 이야기해 본다."); } }
+// 채팅으로 설명하기: 자기 차례인 사람만 한 문장을 올릴 수 있다. 제시어를 그대로 쓰면 받지 않는다
+function describe(L, from, text){ const x = clean(text); if (L.phase !== "explain" || L.order[L.turn % L.order.length] !== from || !x) return false; if (from !== L.liar && x.replace(/\s/g, "").includes(L.word.replace(/\s/g, ""))) return "word"; say(L, "d", from, x); nextTurn(L); return true; }
+// 자유 채팅은 설명이 끝난 뒤부터 된다
+function chat(L, from, text){ const x = clean(text); if (L.phase === "explain" || !L.order.includes(from) || !x) return false; say(L, "c", from, x); return true; }
+// 토론 끝내기: 모두 누르면 투표로 넘어간다 (force: 방장이 바로 넘김)
+function endTalk(L, from, force){ if (L.phase !== "discuss") return false; if (force){ L.phase = "vote"; } else { if (!L.order.includes(from)) return false; L.done[from] = 1; if (L.order.every(id => L.done[id])) L.phase = "vote"; }
+  if (L.phase === "vote") say(L, "s", "", "투표를 시작한다."); return true; }
+// 투표: 자기 자신은 못 찍는다. 모두 찍으면 개표한다. 가장 많이 받은 한 사람이 라이어일 때만 잡힌 것이다
+function vote(L, from, target){ if (L.phase !== "vote" || !L.order.includes(from) || !L.order.includes(target) || from === target || L.votes[from]) return false; L.votes[from] = target;
+  if (Object.keys(L.votes).length === L.order.length){ const t = tally(L), max = Math.max(...Object.values(t)), top = Object.keys(t).filter(k => t[k] === max);
+    L.caught = top.length === 1 && top[0] === L.liar; if (L.caught) L.phase = "guess"; else { L.phase = "result"; L.winner = "liar"; L.note = "라이어를 잡지 못했다."; } } return true; }
+function tally(L){ const t = {}; for (const id of L.order) t[id] = 0; for (const k in L.votes) t[L.votes[k]]++; return t; }
+function guess(L, from, w){ if (L.phase !== "guess" || from !== L.liar) return false; L.guess = w; L.phase = "result"; if (w === L.word){ L.winner = "liar"; L.note = "라이어가 잡혔지만 제시어를 맞혔다."; } else { L.winner = "citizens"; L.note = "라이어가 잡혔고 제시어도 틀렸다."; } return true; }
+// ===RULES-END===
+
+const $ = id => document.getElementById(id), esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let L = null, V = null, MY = null, ME = "", PL = [], seq = 0, lastSeq = -1, shown = true, on = false, HOW = "chat", logLen = -1, warn = "", sayWas = "";
+const lobby = Lobby({game:"liar", title:"<em>라이어</em>게임", panel:$("panel"), modes:[["online", "온라인"]], sizes:[6], min:3,
+  desc:"한 사람만 제시어를 모른다. 돌아가며 제시어를 한 문장씩 설명하고, 누가 모르는 척하는지 투표로 찾는다.",
+  rules:["순서: 제시어 확인 → 돌아가며 한 문장씩 설명 → 토론 → 투표 → 잡힌 라이어의 마지막 추측.", "설명과 토론은 게임 안 채팅으로 한다. 떨어져 앉아 있어도 할 수 있다. 설명에 제시어를 그대로 쓸 수는 없다.", "라이어에게는 주제만 보인다. 남의 설명을 보고 아는 척한다.", "가장 많은 표를 받은 한 사람이 라이어면 잡힌 것이다. 동점이거나 다른 사람이 뽑히면 라이어가 이긴다.", "잡힌 라이어가 제시어를 맞히면 라이어의 역전승이다. 3명부터 6명까지 한다."],
+  opts:{online:[{key:"cat", label:"주제", choices:[["랜덤", "랜덤"]].concat(Object.keys(BANK).map(k => [k, k])), def:"랜덤"}, {key:"rounds", label:"설명 바퀴 수", choices:[[1, "한 바퀴"], [2, "두 바퀴"]], def:1}, {key:"how", label:"설명하는 방법", choices:[["chat", "채팅으로"], ["voice", "말로 (같은 자리에 모였을 때)"]], def:"chat"}]},
+  onStart(c){ on = true; ME = c.me; PL = c.players; MY = null; V = null; lastSeq = -1; shown = true; logLen = -1; warn = ""; sayWas = ""; $("say").value = "";
+    if (c.isHost){ HOW = c.opt.how === "voice" ? "voice" : "chat"; L = newRound(PL.map(p => p.id), c.opt.cat, +c.opt.rounds || 1, Math.random); for (const p of PL){ const role = {t:"role", liar:p.id === L.liar, word:p.id === L.liar ? "" : L.word}; if (p.id === "h") MY = role; else Room.sendTo(p.id, role); } push(); } else render(); },
+  onData(d, from){ if (lobby.isHost()){ if (!L) return; let r = false;
+      if (d.t === "next"){ if (HOW === "voice" && L.phase === "explain" && L.order[L.turn % L.order.length] === from){ nextTurn(L); r = true; } } else if (d.t === "desc"){ r = describe(L, from, d.x); if (r === "word"){ Room.sendTo(from, {t:"warn", x:"제시어를 그대로 쓸 수 없다. 돌려서 설명한다."}); r = false; } }
+      else if (d.t === "chat") r = chat(L, from, d.x); else if (d.t === "done") r = endTalk(L, from); else if (d.t === "vote") r = vote(L, from, d.v); else if (d.t === "guess") r = guess(L, from, String(d.w)); if (r) push(); }
+    else if (d.t === "role"){ MY = d; render(); } else if (d.t === "warn"){ warn = String(d.x); render(); } else if (d.t === "st"){ if (d.q <= lastSeq) return; lastSeq = d.q; V = d; warn = ""; render(); } },
+  onLeft(id, p){ if (lobby.isHost() && L && L.phase !== "result"){ L.phase = "result"; L.winner = "none"; L.note = (p ? p.name : "누군가") + "이(가) 방을 나가서 이번 판을 끝냈다."; push(); } },
+  onLobby(){ off(); }, onExit(){ L = null; V = null; off(); } });
+function off(){ on = false; $("board").innerHTML = ""; $("status").textContent = ""; $("logbox").hidden = true; $("say").disabled = true; $("saybtn").disabled = true; }
+const pname = id => { const p = PL.find(x => x.id === id); return p ? p.name : "?"; };
+// 방장이 모두에게 보내는 공개 상태. 제시어와 라이어는 결과 단계에서만 들어간다
+function view(){ const done = L.phase === "result", open = done || L.phase === "guess";
+  return {t:"st", q:++seq, how:HOW, phase:L.phase, cat:L.cat, order:L.order, turn:L.turn, total:L.total, voted:Object.keys(L.votes), ready:Object.keys(L.done), log:L.log, options:open ? L.options : [], liar:open ? L.liar : "", tally:open ? tally(L) : null, word:done ? L.word : "", guess:done ? L.guess : "", winner:L.winner, note:L.note}; }
+function push(){ V = view(); Room.broadcast(V); render(); }
+// 내 행동: 방장은 바로 처리하고, 다른 사람은 방장에게 보낸다
+function act(o){ if (!lobby.isHost()) return Room.toHost(o); let r = false;
+  if (o.t === "next"){ nextTurn(L); r = true; } else if (o.t === "desc"){ r = describe(L, "h", o.x); if (r === "word"){ warn = "제시어를 그대로 쓸 수 없다. 돌려서 설명한다."; r = false; render(); } else warn = ""; }
+  else if (o.t === "chat") r = chat(L, "h", o.x); else if (o.t === "done") r = endTalk(L, "h"); else if (o.t === "vote") r = vote(L, "h", o.v); else if (o.t === "guess") r = guess(L, "h", o.w); if (r) push(); }
+function render(){ if (!on) return; const B = $("board"); if (!V || !MY){ B.innerHTML = `<div class="box"><h3>제시어를 받는 중</h3></div>`; return; }
+  const n = V.order.length, cur = V.order[V.turn % n], iAmLiar = MY.liar, chatMode = V.how === "chat"; let h = "", st = "", sayMode = "";
+  h += `<div class="box"><h3>주제: ${esc(V.cat)}</h3><div class="secret"><div class="word${iAmLiar ? " liar" : ""}">${shown ? (iAmLiar ? "당신은 라이어!" : esc(MY.word)) : "가려 둠"}</div><button class="chip" id="hide">${shown ? "제시어 가리기" : "제시어 보기"}</button></div>
+    <p>${iAmLiar ? "제시어를 모른다. 다른 사람의 설명을 보고 아는 척한다." : "라이어가 눈치채지 못하게, 너무 뻔하지 않게 설명한다."}</p></div>`;
+  if (V.phase === "explain"){ const round = Math.floor(V.turn / n) + 1, rounds = V.total / n, mine = cur === ME;
+    h += `<div class="box"><h3>설명 시간 ${rounds > 1 ? `(${round}/${rounds}바퀴)` : ""}</h3><p>${chatMode ? "차례가 된 사람이 제시어를 한 문장으로 써서 보낸다." : "차례가 된 사람이 제시어를 한 문장으로 말한다."}</p><ol class="order">${V.order.map((id, i) => `<li class="${id === cur ? "now" : (V.turn % n) > i ? "done" : ""}">${esc(pname(id))}</li>`).join("")}</ol>
+      <div class="row">${mine ? (chatMode ? `<span class="chip">내 차례다. 아래 칸에 설명을 써서 보낸다</span>` : `<button class="btn" id="next">설명 끝, 다음 사람</button>`) : `<span class="chip">${esc(pname(cur))} 차례</span>`}${lobby.isHost() && !mine ? `<button class="btn ghost small" id="skip">넘기기 (방장)</button>` : ""}</div>${warn ? `<p class="msg" role="alert">${esc(warn)}</p>` : ""}</div>`;
+    st = mine ? (chatMode ? "내 차례다. 설명을 한 문장 써서 보낸다." : "내 차례다. 말로 설명한 뒤 단추를 누른다.") : pname(cur) + "의 설명을 기다린다."; if (mine && chatMode) sayMode = "desc"; }
+  else if (V.phase === "discuss"){ const ready = V.ready.includes(ME);
+    h += `<div class="box"><h3>토론 시간 (${V.ready.length}/${n}명 준비)</h3><p>설명을 다시 읽어 보고 누가 라이어인지 이야기한다. 모두 '투표하러 가기'를 누르면 투표가 시작된다.</p><div class="row"><button class="btn" id="done" ${ready ? "disabled" : ""}>${ready ? "다른 사람을 기다리는 중" : "투표하러 가기"}</button>${lobby.isHost() ? `<button class="btn ghost small" id="force">바로 투표 시작 (방장)</button>` : ""}</div></div>`;
+    st = "채팅으로 토론한다."; sayMode = "chat"; }
+  else if (V.phase === "vote"){ const voted = V.voted.includes(ME);
+    h += `<div class="box"><h3>투표 (${V.voted.length}/${n})</h3><p>${voted ? "투표했다. 다른 사람을 기다린다." : "라이어라고 생각하는 사람을 고른다. 자기 자신은 고를 수 없다."}</p><div class="pick">${V.order.filter(id => id !== ME).map(id => `<button data-vote="${id}" ${voted ? "disabled" : ""}>${esc(pname(id))}</button>`).join("")}</div></div>`;
+    st = voted ? "개표를 기다린다." : "라이어라고 생각하는 사람을 고른다."; sayMode = "chat"; }
+  else { const t = V.tally || {}, max = Math.max(1, ...Object.values(t)); sayMode = "chat";
+    const tl = `<ul class="tally">${V.order.map(id => `<li class="${id === V.liar ? "liar" : ""}"><span class="nm">${esc(pname(id))}${id === V.liar ? " (라이어)" : ""}</span><span class="bar" style="width:${(t[id] || 0) / max * 55}%"></span><span class="num">${t[id] || 0}표</span></li>`).join("")}</ul>`;
+    if (V.phase === "guess"){ h += `<div class="box"><h3>라이어는 ${esc(pname(V.liar))}!</h3>${tl}</div><div class="box"><h3>마지막 기회</h3><p>${ME === V.liar ? "제시어가 무엇이었는지 고른다. 맞히면 역전승이다." : "라이어가 제시어를 고르고 있다."}</p><div class="pick">${V.options.map(w => `<button data-guess="${esc(w)}" ${ME === V.liar ? "" : "disabled"}>${esc(w)}</button>`).join("")}</div></div>`; st = ME === V.liar ? "제시어를 맞혀 본다." : "라이어의 선택을 기다린다."; }
+    else { const title = V.winner === "liar" ? "라이어 승리!" : V.winner === "citizens" ? "시민 승리!" : "판 중단";
+      h += `<div class="box"><h3 style="font-size:2rem;color:${V.winner === "liar" ? "var(--red)" : "var(--gold)"}">${title}</h3><p>${esc(V.note)}</p><p>라이어: <strong>${esc(pname(V.liar))}</strong> · 제시어: <strong>${esc(V.word)}</strong>${V.guess ? ` · 라이어의 답: <strong>${esc(V.guess)}</strong>` : ""}</p>${tl}
+        <div class="row">${lobby.isHost() ? `<button class="btn" id="tolobby">대기실로 돌아가기</button>` : `<span class="chip">방장이 대기실로 돌아가면 다시 준비할 수 있다</span>`}</div></div>`; } }
+  B.innerHTML = h; $("status").textContent = st;
+  // 채팅 기록과 입력 칸은 다시 그리지 않고 그대로 둔다 (한글을 치는 도중에 글자가 끊기지 않게)
+  const log = V.log || [], box = $("logbox"), form = $("sayform"), inp = $("say"); box.hidden = !(chatMode || log.length || sayMode);
+  if (log.length !== logLen){ logLen = log.length; const ul = $("chatlog"); ul.innerHTML = log.map(e => e.k === "s" ? `<li class="s">${esc(e.x)}</li>` : `<li class="${e.k}"><b>${esc(pname(e.id))}</b>${e.k === "d" ? "<i>설명</i>" : ""}${esc(e.x)}</li>`).join("") || `<li class="s">아직 올라온 설명이 없다.</li>`; ul.scrollTop = ul.scrollHeight; }
+  form.dataset.mode = sayMode; inp.disabled = !sayMode; $("saybtn").disabled = !sayMode; inp.placeholder = sayMode === "desc" ? "제시어를 한 문장으로 설명한다 (60자까지)" : sayMode ? "하고 싶은 말을 쓴다 (60자까지)" : "설명 시간에는 자기 차례에만 쓸 수 있다";
+  if (sayMode && !sayWas) inp.focus(); sayWas = sayMode; }
+$("sayform").addEventListener("submit", e => { e.preventDefault(); const inp = $("say"), x = inp.value.trim(), mode = e.currentTarget.dataset.mode; if (!x || !mode || !V) return; inp.value = ""; act({t:mode === "desc" ? "desc" : "chat", x}); inp.focus(); });
+$("board").addEventListener("click", e => { const b = e.target.closest("button"); if (!b || b.disabled) return;
+  if (b.id === "hide"){ shown = !shown; render(); } else if (b.id === "next") act({t:"next"}); else if (b.id === "skip"){ if (lobby.isHost()){ say(L, "s", "", pname(L.order[L.turn % L.order.length]) + "의 차례를 넘겼다."); nextTurn(L); push(); } }
+  else if (b.id === "done") act({t:"done"}); else if (b.id === "force"){ if (lobby.isHost() && endTalk(L, "h", true)) push(); }
+  else if (b.dataset.vote) act({t:"vote", v:b.dataset.vote}); else if (b.dataset.guess) act({t:"guess", w:b.dataset.guess}); else if (b.id === "tolobby") Room.toLobby(); });
+Auth.ensure(() => lobby.menu(""));
+</script>
+</body>
+</html>

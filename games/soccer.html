@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>미니 축구 - 우리 반 오락실</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=Gothic+A1:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../lib/arcade.css">
+<style>
+.topbar .vs span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:9em}
+</style>
+</head>
+<body>
+<div id="app" class="game">
+  <header class="topbar">
+    <nav class="navl" aria-label="이동"><a class="nbtn" id="nav-home" href="../index.html">홈</a><button class="nbtn" id="nav-back" type="button">이전</button></nav>
+    <div class="vs" aria-live="polite"><i class="dot" style="background:var(--red)"></i><span id="t0">빨강 팀</span><div class="score"><span style="color:var(--red)" id="s0">0</span><i>:</i><span style="color:#6f97ff" id="s1">0</span></div><span id="t1">파랑 팀</span><i class="dot" style="background:var(--blue)"></i></div>
+    <div class="navr"><span id="nav-quick"></span><button class="nbtn" id="nav-set" type="button">설정</button></div>
+  </header>
+  <div class="wrap" id="wrap"><canvas id="cv" width="1400" height="780" tabindex="-1" aria-label="축구장"></canvas><div class="panel" id="panel"></div></div>
+  <div class="status" id="status" role="status">이동: 방향키 · D: 슛 · S: 패스 · 스페이스: 태클 (공이 없을 때)</div>
+</div>
+<script src="../lib/peerjs.min.js"></script>
+<script src="../lib/auth.js"></script>
+<script src="../lib/room.js"></script>
+<script src="../lib/nav.js"></script>
+<script src="../lib/lobby.js"></script>
+<script>
+// ===== 물리와 규칙 (화면 없이도 돌아가는 부분) =====
+// ===PHYS-START===
+// 3대3 축구. 공은 잡은 선수 앞에 자석처럼 붙어 다닌다. 슛·패스로 떠난 공은 선수 몸에 튕기지 않고, 먼저 닿은 선수의 것이 된다
+const W = 1400, H = 780, BR = 11, PR = 22, GOAL = 230, MOUTH = GOAL / 2 - 4, RUN = 255, CARRY = 228, LUNGE = 600, SHOT = 1080, DRAG = 0.75, REACH = PR + BR + 2, FRONT = PR + BR - 3;
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v, hyp = (x, y) => Math.sqrt(x * x + y * y);
+const SLOT = [[0.4, 0.5], [0.22, 0.27], [0.22, 0.73], [0.1, 0.5]];
+// 선수: team(1 빨강: 왼쪽 골대를 지킴, 2 파랑), fx·fy 바라보는 방향, tk 태클로 미끄러지는 남은 시간, cd 다음 태클까지, stun 공을 빼앗겨 비틀거리는 시간, no 공을 다시 못 잡는 시간, rec 태클 뒤 느려지는 시간, n 이미 처리한 누름 횟수
+// 공: own 가진 선수 번호(-1 없음), by 마지막으로 찬 선수, kind "shot" | "pass" | ""
+function newWorld(teams){ const w = {ball:null, pl:teams.map(t => ({x:0, y:0, vx:0, vy:0, team:t, fx:1, fy:0, tk:0, cd:0, stun:0, no:0, rec:0, n:{d:0, s:0, k:0}})), score:[0, 0]}; kickoff(w, 0); return w; }
+// 가운데에서 다시 시작. team이 1이나 2면 그 팀의 첫 선수가 공을 갖고 시작한다
+function kickoff(w, team){ w.ball = {x:W / 2, y:H / 2, vx:0, vy:0, own:-1, by:-1, kind:""}; const seen = {1:0, 2:0};
+  w.pl.forEach((p, i) => { const k = seen[p.team]++, s = SLOT[k % SLOT.length]; let x = s[0] * W, y = s[1] * H; if (k === 0 && p.team === team){ x = W / 2 - PR - BR; y = H / 2; w.ball.own = i; }
+    p.x = p.team === 1 ? x : W - x; p.y = y; p.vx = p.vy = 0; p.fx = p.team === 1 ? 1 : -1; p.fy = 0; p.tk = p.cd = p.stun = p.no = p.rec = 0; });
+  if (w.ball.own >= 0) hold(w); }
+function hold(w){ const b = w.ball, o = w.pl[b.own]; b.x = o.x + o.fx * FRONT; b.y = clamp(o.y + o.fy * FRONT, BR, H - BR); b.vx = o.vx; b.vy = o.vy; }
+// 지금까지의 누름 횟수를 '이미 처리한 것'으로 맞춘다 (시작 전에 누른 키가 시작하자마자 나가지 않게)
+function arm(w, inputs){ w.pl.forEach((p, i) => { const q = inputs[i] || {}; p.n = {d:q.d | 0, s:q.s | 0, k:q.k | 0}; }); }
+function kick(w, i, dx, dy, speed, kind){ const b = w.ball, p = w.pl[i], l = hyp(dx, dy) || 1; p.fx = dx / l; p.fy = dy / l; b.x = clamp(p.x + p.fx * FRONT, BR, W - BR); b.y = clamp(p.y + p.fy * FRONT, BR, H - BR); b.vx = p.fx * speed; b.vy = p.fy * speed; b.own = -1; b.by = i; b.kind = kind; p.no = 0.35; }
+// 한 걸음 진행. inputs[i] = {ax, ay, d: 슛 누름 횟수, s: 패스 누름 횟수, k: 태클 누름 횟수}
+// 돌려주는 값: null, {kick}, {tackle}, {take: 공 주인이 바뀜}, {wall}, {goal: 득점한 팀 번호 - 1}
+function step(w, inputs, dt){ const b = w.ball, pl = w.pl; let ev = null;
+  for (let i = 0; i < pl.length; i++){ const p = pl[i], q = inputs[i] || {}; let ax = clamp(q.ax || 0, -1, 1), ay = clamp(q.ay || 0, -1, 1); const l = hyp(ax, ay); if (l > 0){ ax /= l; ay /= l; }
+    const d = (q.d | 0) > p.n.d, s = (q.s | 0) > p.n.s, k = (q.k | 0) > p.n.k; p.n.d = Math.max(p.n.d, q.d | 0); p.n.s = Math.max(p.n.s, q.s | 0); p.n.k = Math.max(p.n.k, q.k | 0);
+    if (p.cd > 0) p.cd -= dt; if (p.stun > 0) p.stun -= dt; if (p.no > 0) p.no -= dt; if (p.rec > 0) p.rec -= dt;
+    if (p.tk > 0){ p.tk -= dt; p.vx = p.fx * LUNGE; p.vy = p.fy * LUNGE; if (p.tk <= 0) p.rec = 0.3; }
+    else { if (l > 0){ p.fx = ax; p.fy = ay; } const top = (b.own === i ? CARRY : RUN) * (p.stun > 0 ? 0.2 : p.rec > 0 ? 0.4 : 1), g = Math.min(1, 16 * dt); p.vx += (ax * top - p.vx) * g; p.vy += (ay * top - p.vy) * g;
+      if (b.own === i && p.stun <= 0){
+        if (d){ kick(w, i, (p.team === 1 ? W + BR : -BR) - p.x, H / 2 + Math.sign(q.ay || 0) * (MOUTH - BR - 8) - p.y, SHOT, "shot"); ev = {kick:1}; }
+        else if (s){ let best = -1, bs = -9; for (let j = 0; j < pl.length; j++){ if (j === i || pl[j].team !== p.team) continue; const dx = pl[j].x - p.x, dy = pl[j].y - p.y, dist = hyp(dx, dy) || 1, sc = (dx * p.fx + dy * p.fy) / dist - dist / 2500; if (sc > bs){ bs = sc; best = j; } }
+          if (best >= 0){ const m = pl[best], tx = m.x + m.vx * 0.3 - p.x, ty = m.y + m.vy * 0.3 - p.y; kick(w, i, tx, ty, clamp(hyp(tx, ty) * 1.5 + 280, 520, 950), "pass"); } else kick(w, i, p.fx, p.fy, 700, "pass"); ev = {kick:0.6}; } }
+      else if (k && b.own !== i && p.cd <= 0 && p.stun <= 0){ p.tk = 0.2; p.cd = 1; ev = ev || {tackle:1}; } }
+    p.x = clamp(p.x + p.vx * dt, PR, W - PR); p.y = clamp(p.y + p.vy * dt, PR, H - PR); }
+  for (let i = 0; i < pl.length; i++) for (let j = i + 1; j < pl.length; j++){ const a = pl[i], c = pl[j], dx = c.x - a.x, dy = c.y - a.y, d2 = dx * dx + dy * dy; if (d2 >= 4 * PR * PR || d2 === 0) continue;
+      const dd = Math.sqrt(d2), nx = dx / dd, ny = dy / dd, ov = (2 * PR - dd) / 2; a.x = clamp(a.x - nx * ov, PR, W - PR); a.y = clamp(a.y - ny * ov, PR, H - PR); c.x = clamp(c.x + nx * ov, PR, W - PR); c.y = clamp(c.y + ny * ov, PR, H - PR); }
+  if (b.own >= 0){ const o = pl[b.own];
+    // 태클: 미끄러지는 동안 공 가진 상대에게 닿으면 공을 빼앗는다
+    for (let j = 0; j < pl.length; j++){ const t = pl[j]; if (t.team === o.team || t.tk <= 0 || hyp(t.x - o.x, t.y - o.y) >= 2 * PR + 10) continue; o.stun = 0.6; o.no = 0.8; t.tk = 0; t.rec = 0; b.own = j; b.kind = ""; ev = {take:1}; break; }
+    hold(w); if (Math.abs(b.y - H / 2) < MOUTH){ if (b.x < 0) return {goal:1}; if (b.x > W) return {goal:0}; } else b.x = clamp(b.x, BR, W - BR); }
+  else { const f = Math.exp(-DRAG * dt); b.vx *= f; b.vy *= f; b.x += b.vx * dt; b.y += b.vy * dt;
+    if (Math.abs(b.y - H / 2) < MOUTH){ if (b.x < 0) return {goal:1}; if (b.x > W) return {goal:0}; }
+    else if (b.x < BR){ b.x = BR; b.vx = Math.abs(b.vx) * 0.7; ev = ev || {wall:1}; } else if (b.x > W - BR){ b.x = W - BR; b.vx = -Math.abs(b.vx) * 0.7; ev = ev || {wall:1}; }
+    if (b.y < BR){ b.y = BR; b.vy = Math.abs(b.vy) * 0.7; ev = ev || {wall:1}; } else if (b.y > H - BR){ b.y = H - BR; b.vy = -Math.abs(b.vy) * 0.7; ev = ev || {wall:1}; }
+    // 떠다니는 공은 먼저 닿은 선수의 것이 된다. 슛은 같은 편을 그냥 지나가고, 상대가 길목에 있으면 상대의 공이 된다
+    const sp = hyp(b.vx, b.vy), kt = b.by >= 0 && pl[b.by] ? pl[b.by].team : 0; let near = -1, nd = REACH;
+    for (let i = 0; i < pl.length; i++){ const p = pl[i]; if (p.no > 0 || p.stun > 0) continue; if (b.kind === "shot" && sp > 320 && p.team === kt && i !== b.by) continue; const dd = hyp(b.x - p.x, b.y - p.y); if (dd < nd){ nd = dd; near = i; } }
+    if (near >= 0){ b.own = near; b.kind = ""; ev = {take:1}; hold(w); } }
+  return ev; }
+// ----- 컴퓨터 선수 -----
+// 사람이 고른 팀 목록을 받아, 두 팀이 SIDE명씩 되도록 뒤에 컴퓨터 선수를 붙인 팀 목록과 컴퓨터 선수 번호들을 돌려준다
+const SIDE = 3;
+function fillTeams(humans){ const teams = humans.slice(), bots = []; for (const t of [1, 2]) for (let n = humans.filter(x => x === t).length; n < SIDE; n++){ bots.push(teams.length); teams.push(t); } return {teams, bots}; }
+const newBot = () => ({t:0, ax:0, ay:0, d:0, s:0, k:0});
+// 선분(ax,ay)-(bx,by)에서 점(px,py)까지의 거리
+function segDist(ax, ay, bx, by, px, py){ const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1, u = clamp(((px - ax) * dx + (py - ay) * dy) / l2, 0, 1); return hyp(ax + dx * u - px, ay + dy * u - py); }
+// 컴퓨터 선수 i가 누를 키를 정한다. m은 그 선수의 기억(newBot), bots는 번호 → 기억. 사람처럼 0.1~0.2초마다 한 번씩만 생각하고, 여덟 방향으로만 움직인다
+function botInput(w, i, m, dt, rnd, bots){ m.t -= dt; if (m.t > 0) return m; m.t = 0.12 + rnd() * 0.1;
+  const pl = w.pl, p = pl[i], b = w.ball, dir = p.team === 1 ? 1 : -1, gx = p.team === 1 ? W : 0, ox = W - gx, mates = [], foes = [];
+  for (let j = 0; j < pl.length; j++){ if (j === i) continue; (pl[j].team === p.team ? mates : foes).push(j); }
+  const go = (tx, ty, slack) => { const dx = tx - p.x, dy = ty - p.y, e = slack || 12; m.ax = Math.abs(dx) > e ? Math.sign(dx) : 0; m.ay = Math.abs(dy) > e ? Math.sign(dy) : 0; };
+  const open = (x1, y1, x2, y2) => foes.every(j => segDist(x1, y1, x2, y2, pl[j].x, pl[j].y) > PR + BR + 14);
+  if (b.own === i){ const dg = hyp(gx - p.x, H / 2 - p.y); let nf = 1e9, ahead = null; for (const j of foes){ const f = pl[j], d = hyp(f.x - p.x, f.y - p.y); if (d < nf) nf = d; if ((f.x - p.x) * dir > 0 && (f.x - p.x) * dir < 170 && Math.abs(f.y - p.y) < 75 && (!ahead || d < hyp(ahead.x - p.x, ahead.y - p.y))) ahead = f; }
+    // 슛: 골대가 가깝거나, 조금 멀어도 길이 열려 있으면 쏜다. 구석은 열린 쪽으로
+    const up = open(p.x, p.y, gx, H / 2 - MOUTH + 20), down = open(p.x, p.y, gx, H / 2 + MOUTH - 20);
+    if (dg < 300 || (dg < 600 && (up || down) && rnd() < 0.7)){ m.ax = dir; m.ay = up && !down ? -1 : down && !up ? 1 : rnd() < 0.5 ? -1 : 1; m.d++; return m; }
+    // 압박을 받으면 길이 열린 같은 편에게 패스. 앞쪽이 먼저이고, 뒤로 주는 것은 우리 골대에서 멀 때만 한다
+    if (nf < 165 && mates.length){ let best = -1, bs = -1e9; for (const j of mates){ const q = pl[j], fwd = (q.x - p.x) * dir; if (hyp(q.x - p.x, q.y - p.y) < 90 || !open(p.x, p.y, q.x, q.y) || foes.some(k => hyp(pl[k].x - q.x, pl[k].y - q.y) < 75)) continue; if (fwd < -40 && Math.abs(q.x - ox) < 460) continue; if (fwd > bs){ bs = fwd; best = j; } }
+      if (best >= 0){ const q = pl[best]; m.ax = Math.abs(q.x - p.x) > 35 ? Math.sign(q.x - p.x) : 0; m.ay = Math.abs(q.y - p.y) > 35 ? Math.sign(q.y - p.y) : 0; m.s++; return m; }
+      // 줄 곳이 없는데 우리 골대 근처에서 상대가 바짝 붙으면 멀리 걷어 낸다
+      if (nf < 110 && Math.abs(p.x - ox) < 480){ m.ax = dir; m.ay = up && !down ? -1 : down && !up ? 1 : rnd() < 0.5 ? -1 : 1; m.d++; return m; } }
+    // 드리블: 골대 쪽으로 가되 앞을 막은 상대는 위아래로 피한다
+    go(gx, ahead ? p.y + (p.y >= ahead.y ? 1 : -1) * 140 : H / 2 + (p.y - H / 2) * 0.6, 14); if (!m.ax) m.ax = dir; return m; }
+  // 공이 없을 때: 같은 편 가운데 공에 몇 번째로 가까운지에 따라 할 일을 나눈다. 가장 가까운 편이 사람이면 둘째로 가까운 컴퓨터도 같이 나선다
+  const tx = b.own >= 0 ? b.x : b.x + b.vx * 0.25, ty = b.own >= 0 ? b.y : b.y + b.vy * 0.25, dist = j => hyp(pl[j].x - tx, pl[j].y - ty), team = mates.concat(i).sort((a, c) => dist(a) - dist(c)), r = team.indexOf(i), first = r === 0 || (r === 1 && !(bots && bots[team[0]]));
+  const owner = b.own >= 0 ? pl[b.own] : null;
+  if (!owner){ if (first) go(clamp(tx, PR, W - PR), clamp(ty, PR, H - PR), 4); else { const sl = SLOT[r] || SLOT[1]; go(clamp((p.team === 1 ? sl[0] * W : W - sl[0] * W) + (b.x - W / 2) * 0.5, 60, W - 60), sl[1] * H, 30); } }
+  else if (owner.team === p.team){ if (r <= 1) go(clamp(owner.x + dir * 240, 90, W - 90), owner.y < H / 2 ? H * 0.68 : H * 0.32, 28); else go(clamp(owner.x - dir * 170, 90, W - 90), H / 2, 28); }
+  else if (first){ const d = hyp(owner.x - p.x, owner.y - p.y); go(owner.x + owner.vx * 0.15, owner.y + owner.vy * 0.15, 6); if (d < 105 && p.cd <= 0 && p.tk <= 0 && rnd() < 0.55) m.k++; }
+  else { const d = hyp(owner.x - p.x, owner.y - p.y); if (d < 100 && p.cd <= 0 && p.tk <= 0){ go(owner.x, owner.y, 6); if (rnd() < 0.55) m.k++; } else { const f = r === team.length - 1 ? 0.82 : 0.5; go(owner.x + (ox - owner.x) * f, owner.y + (H / 2 - owner.y) * f, 20); } }
+  return m; }
+// ===PHYS-END===
+
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d"), $ = id => document.getElementById(id);
+let Wd = newWorld([1, 1, 1, 2, 2, 2]), MODE = null, state = "idle", tState = 0, winner = -1, lastGoal = -1, flash = 0, target = 5, names = ["빨강 팀", "파랑 팀"], myIdx = -1, scale = 1, AC = null, lastBeep = 0, hitCount = 0, why = "", round = 0;
+let pids = [], bots = {}, rin = {}, snap = null, snapAt = 0, seq = 0, lastSeq = -1, sendAt = 0, lastHc = 0;
+const keys = {}, press = {d:0, s:0, k:0};
+const lobby = Lobby({game:"soccer", title:"미니 <em>축구</em>", panel:$("panel"), sizes:[6], min:1, teams:true, fill:"컴퓨터 선수", teamNames:["빨강 팀", "파랑 팀"], reliable:false,
+  desc:"3대3 축구. 공을 잡으면 발 앞에 붙어 다닌다. 패스로 잇고 슛으로 상대 골대에 넣는다.",
+  rules:["3대3으로 한다. 대기실에서 '팀 바꾸기'로 팀을 고른다(한 팀은 3명까지). 빈자리는 컴퓨터 선수가 채우므로 여섯 명이 안 되어도 시작할 수 있다.", "내 선수는 금색 테두리와 세모 표시로 보인다.", "방향키로 움직인다. 떠다니는 공에 닿으면 내 공이 되고, 내 앞에 붙어서 같이 움직인다.", "D: 상대 골대를 향해 슛. 위나 아래 방향키를 누른 채 쏘면 골대의 그쪽 구석을 노린다.", "S: 같은 팀에게 패스. 방향키로 보고 있는 쪽에 있는 친구에게 간다.", "스페이스: 태클. 공이 없을 때 보고 있는 쪽으로 미끄러져서, 공 가진 상대에게 닿으면 공을 빼앗는다. 한 번 쓰면 1초 뒤에 다시 쓸 수 있다.", "슛이나 패스가 가는 길에 상대가 있으면 공은 튕기지 않고 그 상대의 것이 된다. 길이 열렸을 때 찬다.", "먼저 목표 골 수를 넣는 팀이 이긴다. 골을 먹은 팀이 가운데에서 공을 갖고 다시 시작한다."],
+  opts:{online:[{key:"target", label:"목표 점수", choices:[[3, "3골"], [5, "5골"], [7, "7골"]], def:5}]},
+  onStart(c){ audioOn(); target = +c.opt.target || 5; winner = -1; lastGoal = -1; why = ""; snap = null; lastSeq = -1; rin = {}; hitCount = 0; round = c.round | 0; press.d = press.s = press.k = 0;
+    MODE = c.isHost ? "host" : "guest"; pids = c.players.map(p => p.id); myIdx = pids.indexOf(c.me);
+    // 빈자리는 컴퓨터 선수로 채운다. 사람이 앞 번호, 컴퓨터가 뒤 번호다 (방장과 들어온 쪽이 같은 순서로 만든다)
+    const ft = fillTeams(c.players.map(p => p.team === 2 ? 2 : 1)); bots = {}; for (const i of ft.bots) bots[i] = newBot();
+    Wd = newWorld(ft.teams); Wd.names = ft.teams.map((t, i) => c.players[i] ? c.players[i].name : "컴퓨터"); kickoff(Wd, Math.random() < 0.5 ? 1 : 2);
+    names = [1, 2].map(t => { const hs = c.players.filter(p => (p.team === 2 ? 2 : 1) === t).map(p => p.name), nb = SIDE - hs.length; return hs.join("·") + (nb > 0 ? (hs.length ? "+" : "") + "컴퓨터" + (nb > 1 ? nb : "") : ""); });
+    state = "count"; tState = 2.4; hud(); cv.focus(); },
+  onData(d, from){ if (MODE === "host"){ if (d.t === "in" && (d.r | 0) === round){ const o = rin[from] || {d:0, s:0, k:0}; rin[from] = {ax:+d.ax || 0, ay:+d.ay || 0, d:Math.max(o.d, d.d | 0), s:Math.max(o.s, d.s | 0), k:Math.max(o.k, d.k | 0)}; } }
+    else if (MODE === "guest" && d.t === "s"){ if (d.q <= lastSeq) return; lastSeq = d.q; snap = d; snapAt = performance.now(); } },
+  onLeft(id, p){ if (MODE === "host" && state !== "over"){ why = (p ? p.name : "선수") + "이(가) 방을 나가서 경기를 끝냈다."; winner = -2; state = "over"; hostSend(performance.now(), true); showOver(); } },
+  onLobby(){ MODE = null; state = "idle"; snap = null; }, onExit(){ MODE = null; state = "idle"; snap = null; bots = {}; Wd = newWorld([1, 1, 1, 2, 2, 2]); names = ["빨강 팀", "파랑 팀"]; myIdx = -1; hud(); } });
+function beep(f, dur, vol, type){ if (!AC) return; const now = performance.now(); if (now - lastBeep < 35) return; lastBeep = now;
+  try { const o = AC.createOscillator(), g = AC.createGain(); o.type = type || "triangle"; o.frequency.value = f; g.gain.setValueAtTime(vol, AC.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, AC.currentTime + dur); o.connect(g); g.connect(AC.destination); o.start(); o.stop(AC.currentTime + dur); } catch (e) {} }
+function goalSound(){ beep(660, 0.18, 0.2, "square"); setTimeout(() => beep(880, 0.3, 0.2, "square"), 170); }
+function audioOn(){ if (!AC){ try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { AC = null; } } }
+function hud(){ $("s0").textContent = Wd.score[0]; $("s1").textContent = Wd.score[1]; $("t0").textContent = names[0] || "빨강 팀"; $("t1").textContent = names[1] || "파랑 팀"; }
+function showOver(){ lobby.result(winner === -2 ? "경기 중단" : (winner === 0 ? "빨강 팀" : "파랑 팀") + " 승리!", why || lobby.esc(names[winner] || "") + " · " + Wd.score[0] + " : " + Wd.score[1]); }
+const K = c => keys[c] ? 1 : 0;
+function myInput(){ return {ax:K("ArrowRight") - K("ArrowLeft"), ay:K("ArrowDown") - K("ArrowUp"), d:press.d, s:press.s, k:press.k}; }
+function inputs(){ return Wd.pl.map((p, i) => bots[i] ? bots[i] : i === myIdx ? myInput() : rin[pids[i]] || {}); }
+const r1 = v => Math.round(v * 10) / 10;
+function hostSend(now, force){ if (!force && now - sendAt < (state === "over" ? 100 : 15)) return; sendAt = now; const b = Wd.ball;
+  Room.broadcast({t:"s", q:++seq, ph:state, ts:r1(tState), b:[r1(b.x), r1(b.y), Math.round(b.vx), Math.round(b.vy)], o:b.own, p:Wd.pl.map(p => [r1(p.x), r1(p.y), (p.tk > 0 ? 1 : 0) | (p.stun > 0 ? 2 : 0) | (p.cd > 0 ? 4 : 0)]), sc:Wd.score, w:winner, lg:lastGoal, hc:hitCount, why}); }
+function guestFrame(now){ const s = snap; if (!s) return; const prev = state;
+  if (s.sc[0] !== Wd.score[0] || s.sc[1] !== Wd.score[1]){ if (s.sc[0] + s.sc[1] > Wd.score[0] + Wd.score[1]){ flash = 1; goalSound(); } Wd.score = [s.sc[0], s.sc[1]]; hud(); }
+  if (s.hc !== lastHc){ lastHc = s.hc; if (s.ph === "play") beep(420, 0.05, 0.1); }
+  state = s.ph; tState = s.ts; winner = s.w; lastGoal = s.lg; why = s.why || ""; const age = Math.min(0.1, (now - snapAt) / 1000), b = Wd.ball, free = s.ph === "play" && s.o < 0; b.own = s.o;
+  b.x = free ? clamp(s.b[0] + s.b[2] * age, -BR * 2, W + BR * 2) : s.b[0]; b.y = free ? clamp(s.b[1] + s.b[3] * age, BR, H - BR) : s.b[1];
+  s.p.forEach((q, i) => { const p = Wd.pl[i]; if (p){ p.x = q[0]; p.y = q[1]; p.tk = q[2] & 1; p.stun = q[2] & 2; p.cd = q[2] & 4; } });
+  if (prev !== state && state === "over") showOver();
+  if (now - sendAt >= 15){ sendAt = now; const m = myInput(); Room.toHost({t:"in", r:round, ax:m.ax, ay:m.ay, d:m.d, s:m.s, k:m.k}); } }
+let last = 0;
+function frame(t){ const dt = Math.min(0.05, (t - last) / 1000 || 0), now = performance.now(); last = t; if (flash > 0) flash -= dt;
+  if (MODE === "guest"){ guestFrame(now); draw(); return requestAnimationFrame(frame); }
+  if (MODE){ if (state === "count"){ tState -= dt; if (tState <= 0){ state = "play"; arm(Wd, inputs()); } }
+    else if (state === "goal"){ tState -= dt; if (tState <= 0){ if (winner >= 0){ state = "over"; if (MODE === "host") hostSend(now, true); showOver(); } else { kickoff(Wd, lastGoal === 0 ? 2 : 1); state = "count"; tState = 1.2; } } }
+    else if (state === "play"){ for (const i in bots) botInput(Wd, +i, bots[i], dt, Math.random, bots);
+      const n = Math.max(1, Math.round(dt * 240)), h = dt / n, ins = inputs(); for (let i = 0; i < n; i++){ const ev = step(Wd, ins, h); if (!ev) continue;
+        if (ev.goal != null){ Wd.score[ev.goal]++; lastGoal = ev.goal; flash = 1; state = "goal"; tState = 1.3; if (Wd.score[ev.goal] >= target) winner = ev.goal; goalSound(); hud(); break; }
+        hitCount++; if (ev.kick) beep(300 + ev.kick * 320, 0.06, 0.12); else if (ev.take) beep(360, 0.04, 0.08); else if (ev.tackle) beep(220, 0.07, 0.08, "sawtooth"); else beep(180, 0.04, 0.05); } }
+    if (MODE === "host" && state !== "idle" && Room.state === "game") hostSend(now); }
+  draw(); requestAnimationFrame(frame); }
+function draw(){ ctx.setTransform(scale, 0, 0, scale, 0, 0); for (let i = 0; i < 14; i++){ ctx.fillStyle = i % 2 ? "#2f8f4e" : "#35a058"; ctx.fillRect(i * W / 14, 0, W / 14, H); }
+  ctx.strokeStyle = "rgba(255,255,255,.75)"; ctx.lineWidth = 4; ctx.strokeRect(6, 6, W - 12, H - 12); ctx.beginPath(); ctx.moveTo(W / 2, 6); ctx.lineTo(W / 2, H - 6); ctx.stroke(); ctx.beginPath(); ctx.arc(W / 2, H / 2, 100, 0, 7); ctx.stroke();
+  ctx.strokeRect(6, H / 2 - 190, 170, 380); ctx.strokeRect(W - 176, H / 2 - 190, 170, 380);
+  const g0 = flash > 0 && lastGoal === 1, g1 = flash > 0 && lastGoal === 0; ctx.fillStyle = g0 ? "#ffd23f" : "#ff4b4b"; ctx.fillRect(0, H / 2 - GOAL / 2, 10, GOAL); ctx.fillStyle = g1 ? "#ffd23f" : "#2b63ff"; ctx.fillRect(W - 10, H / 2 - GOAL / 2, 10, GOAL);
+  ctx.textAlign = "center"; ctx.textBaseline = "alphabetic"; ctx.font = "19px 'Do Hyeon','Malgun Gothic',sans-serif"; const b = Wd.ball;
+  Wd.pl.forEach((p, i) => { const col = p.team === 1 ? "#ff4b4b" : "#2b63ff", dark = p.team === 1 ? "#a81d1d" : "#13339c";
+    if (p.tk){ ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(p.x, p.y, PR + 9, 0, 7); ctx.stroke(); }
+    ctx.globalAlpha = p.stun ? 0.5 : 1; ctx.fillStyle = "rgba(0,0,0,.25)"; ctx.beginPath(); ctx.arc(p.x + 2, p.y + 4, PR, 0, 7); ctx.fill(); ctx.fillStyle = col; ctx.beginPath(); ctx.arc(p.x, p.y, PR, 0, 7); ctx.fill();
+    ctx.lineWidth = i === myIdx ? 5 : 3; ctx.strokeStyle = i === myIdx ? "#ffd23f" : dark; ctx.stroke(); ctx.globalAlpha = 1;
+    if (i === myIdx){ ctx.fillStyle = "#ffd23f"; ctx.beginPath(); ctx.moveTo(p.x, p.y - PR - 30); ctx.lineTo(p.x - 8, p.y - PR - 42); ctx.lineTo(p.x + 8, p.y - PR - 42); ctx.fill(); }
+    const nm = Wd.names && Wd.names[i]; if (nm){ ctx.lineWidth = 4; ctx.strokeStyle = "rgba(0,0,0,.55)"; ctx.strokeText(nm, p.x, p.y - PR - 8); ctx.fillStyle = "#fff"; ctx.fillText(nm, p.x, p.y - PR - 8); } });
+  ctx.fillStyle = "rgba(0,0,0,.25)"; ctx.beginPath(); ctx.arc(b.x + 2, b.y + 3, BR, 0, 7); ctx.fill(); ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(b.x, b.y, BR, 0, 7); ctx.fill(); ctx.strokeStyle = "#151a2e"; ctx.lineWidth = 2.5; ctx.stroke(); ctx.fillStyle = "#151a2e"; ctx.beginPath(); ctx.arc(b.x, b.y, 4, 0, 7); ctx.fill();
+  let big = ""; if (state === "count") big = tState > 1.8 ? "준비" : String(Math.max(1, Math.ceil(tState / 0.6))); else if (state === "goal") big = "골!";
+  if (big){ ctx.font = "190px 'Do Hyeon','Malgun Gothic',sans-serif"; ctx.textBaseline = "middle"; ctx.lineWidth = 12; ctx.strokeStyle = "#fff"; ctx.strokeText(big, W / 2, H / 2 - 150); ctx.fillStyle = state === "goal" ? (lastGoal === 0 ? "#ff4b4b" : "#2b63ff") : "#12183a"; ctx.fillText(big, W / 2, H / 2 - 150); } }
+function fit(){ const wrap = $("wrap"), aw = wrap.clientWidth - 28, ah = wrap.clientHeight - 28, cw = Math.max(260, Math.min(aw, ah * W / H)), dpr = Math.min(window.devicePixelRatio || 1, 2);
+  cv.style.width = cw + "px"; cv.style.height = cw * H / W + "px"; cv.width = Math.round(cw * dpr); cv.height = Math.round(cw * H / W * dpr); scale = cv.width / W; draw(); }
+// 조작: 방향키로 이동, D 슛, S 패스, 스페이스 태클. 누른 횟수를 세어 보내서, 짧게 눌러도 빠지지 않는다
+const MOVE = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"], ACT = {KeyD:"d", KeyS:"s", Space:"k"};
+addEventListener("keydown", e => { if (e.target && e.target.tagName === "INPUT") return; const live = MODE && state !== "over" && !Nav.isOpen();
+  if (MOVE.includes(e.code)){ keys[e.code] = true; if (live) e.preventDefault(); } else if (ACT[e.code]){ if (live){ e.preventDefault(); if (document.activeElement && document.activeElement.blur && document.activeElement !== cv) document.activeElement.blur(); if (!e.repeat && state === "play") press[ACT[e.code]]++; } } });
+addEventListener("keyup", e => { if (MOVE.includes(e.code)) keys[e.code] = false; });
+addEventListener("blur", () => { for (const k in keys) keys[k] = false; });
+addEventListener("resize", fit); fit(); hud(); Auth.ensure(() => lobby.menu("")); requestAnimationFrame(frame);
+</script>
+</body>
+</html>
