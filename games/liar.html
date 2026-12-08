@@ -39,14 +39,13 @@
 </head>
 <body>
 <div id="app" class="game">
-  <header class="topbar"><nav class="navl" aria-label="이동"><a class="nbtn" id="nav-home" href="../index.html">홈</a><button class="nbtn" id="nav-back" type="button">이전</button></nav><div class="vs"><span>라이어게임</span></div><div class="navr"><span id="nav-quick"></span><button class="nbtn" id="nav-set" type="button">설정</button></div></header>
+  <div class="gbar"><a class="chip" href="../index.html">← 오락실</a><div class="vs"><span>라이어게임</span></div><button class="chip" id="quit">나가기</button></div>
   <div class="wrap" id="wrap" style="place-items:stretch center"><div class="board liar"><div id="board"></div><div class="box talk" id="logbox" hidden><h3>설명과 대화</h3><ul class="chatlog" id="chatlog" aria-live="polite"></ul><form class="sayrow" id="sayform"><input id="say" maxlength="60" autocomplete="off" aria-label="보낼 말" disabled><button class="btn small" id="saybtn" type="submit" disabled>보내기</button></form></div></div><div class="panel" id="panel"></div></div>
   <div class="status" id="status" role="status"></div>
 </div>
 <script src="../lib/peerjs.min.js"></script>
 <script src="../lib/auth.js"></script>
 <script src="../lib/room.js"></script>
-<script src="../lib/nav.js"></script>
 <script src="../lib/lobby.js"></script>
 <script>
 // ===== 규칙 (화면 없이도 돌아가는 부분) =====
@@ -138,6 +137,7 @@ $("board").addEventListener("click", e => { const b = e.target.closest("button")
   if (b.id === "hide"){ shown = !shown; render(); } else if (b.id === "next") act({t:"next"}); else if (b.id === "skip"){ if (lobby.isHost()){ say(L, "s", "", pname(L.order[L.turn % L.order.length]) + "의 차례를 넘겼다."); nextTurn(L); push(); } }
   else if (b.id === "done") act({t:"done"}); else if (b.id === "force"){ if (lobby.isHost() && endTalk(L, "h", true)) push(); }
   else if (b.dataset.vote) act({t:"vote", v:b.dataset.vote}); else if (b.dataset.guess) act({t:"guess", w:b.dataset.guess}); else if (b.id === "tolobby") Room.toLobby(); });
+$("quit").addEventListener("click", () => lobby.leave());
 Auth.ensure(() => lobby.menu(""));
 </script>
 </body>

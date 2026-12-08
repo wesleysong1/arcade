@@ -11,18 +11,17 @@
 </head>
 <body>
 <div id="app" class="game">
-  <header class="topbar">
-    <nav class="navl" aria-label="이동"><a class="nbtn" id="nav-home" href="../index.html">홈</a><button class="nbtn" id="nav-back" type="button">이전</button></nav>
+  <div class="gbar">
+    <a class="chip" href="../index.html">← 오락실</a>
     <div class="vs" aria-live="polite"><div class="pl" id="pl1"><i class="stone k"></i><span id="n1">흑</span></div><span style="color:var(--mist);font-size:1.1rem">대</span><div class="pl" id="pl2"><i class="stone w"></i><span id="n2">백</span></div></div>
-    <div class="navr"><span id="nav-quick"></span><button class="nbtn act" id="resign" type="button" hidden>기권</button><button class="nbtn" id="nav-set" type="button">설정</button></div>
-  </header>
+    <button class="chip" id="resign" hidden>기권</button><button class="chip" id="quit">나가기</button>
+  </div>
   <div class="wrap" id="wrap"><canvas id="cv" width="640" height="640" aria-label="오목판"></canvas><div class="panel" id="panel"></div></div>
   <div class="status" id="status" role="status"></div>
 </div>
 <script src="../lib/peerjs.min.js"></script>
 <script src="../lib/auth.js"></script>
 <script src="../lib/room.js"></script>
-<script src="../lib/nav.js"></script>
 <script src="../lib/lobby.js"></script>
 <script>
 // ===== 규칙 (화면 없이도 돌아가는 부분) =====
@@ -44,11 +43,12 @@ function place(g, i, c){ if (g.win || !(i >= 0 && i < N * N) || g.b[i] || g.turn
 const cv = document.getElementById("cv"), ctx = cv.getContext("2d"), $ = id => document.getElementById(id);
 const S = 640, M = 40, C = 40;
 let G = fresh(), MODE = null, ids = ["", "", ""], names = ["", "흑", "백"], mySide = 0, seq = 0, lastSeq = -1, hover = -1, scale = 1;
-const lobby = Lobby({game:"omok", title:"<em>오목</em>", panel:$("panel"),
+const lobby = Lobby({game:"omok", title:"<em>오목</em>", panel:$("panel"), sides:["흑", "백"],
   desc:"가로, 세로, 대각선 어느 쪽이든 내 돌 다섯 개를 먼저 나란히 놓으면 이긴다.",
   rules:["판의 줄이 만나는 점을 눌러 돌을 놓는다. 흑이 먼저 둔다.", "가로, 세로, 대각선으로 다섯 개 이상 이어지면 승리다. 삼삼 같은 금지 수는 없다.", "한 번 둔 돌은 무를 수 없다. 질 것 같으면 '기권'을 누를 수 있다.", "판마다 흑과 백이 바뀐다."],
   onStart(c){ lastSeq = -1; G = fresh();
-    { MODE = "online"; const k = c.players[c.round % 2], w = c.players[1 - c.round % 2]; ids = ["", k.id, w.id]; names = ["", k.name, w.name]; mySide = c.me === k.id ? 1 : 2; if (c.isHost) send(); }
+    if (c.local){ MODE = "local"; mySide = 0; names = c.round % 2 ? ["", c.names[1], c.names[0]] : ["", c.names[0], c.names[1]]; }
+    else { MODE = "online"; const k = c.players[c.round % 2], w = c.players[1 - c.round % 2]; ids = ["", k.id, w.id]; names = ["", k.name, w.name]; mySide = c.me === k.id ? 1 : 2; if (c.isHost) send(); }
     sync(); },
   onData(d, from){ if (lobby.isHost()){ const side = from === ids[1] ? 1 : 2; if (d.t === "mv"){ if (place(G, +d.i, side)){ send(); sync(); } } else if (d.t === "rs" && !G.win){ G.win = 3 - side; G.why = "기권"; send(); sync(); } }
     else if (d.t === "st"){ if (d.q <= lastSeq) return; lastSeq = d.q; G = {b:String(d.b).split("").map(Number), turn:d.turn, last:d.last, win:d.win, line:d.line || [], moves:d.moves, why:d.why}; sync(); } },
@@ -58,7 +58,7 @@ const lobby = Lobby({game:"omok", title:"<em>오목</em>", panel:$("panel"),
 function send(){ Room.broadcast({t:"st", q:++seq, b:G.b.join(""), turn:G.turn, last:G.last, win:G.win, line:G.line, moves:G.moves, why:G.why || ""}); }
 function sync(){ $("n1").textContent = names[1]; $("n2").textContent = names[2]; const playing = MODE && !G.win;
   $("pl1").classList.toggle("on", playing && G.turn === 1); $("pl2").classList.toggle("on", playing && G.turn === 2); $("resign").hidden = !playing; let s = "";
-  if (playing) s = (G.turn === mySide ? "내 차례다. 둘 곳을 누른다." : names[G.turn] + " 차례를 기다린다.") + " 나는 " + (mySide === 1 ? "흑" : "백") + "이다.";
+  if (playing) s = MODE === "online" ? (G.turn === mySide ? "내 차례다. 둘 곳을 누른다." : names[G.turn] + " 차례를 기다린다.") + " 나는 " + (mySide === 1 ? "흑" : "백") + "이다." : (names[G.turn] === (G.turn === 1 ? "흑" : "백") ? names[G.turn] : names[G.turn] + " (" + (G.turn === 1 ? "흑" : "백") + ")") + " 차례";
   $("status").textContent = s; draw(); if (MODE && G.win) lobby.result(G.win === 3 ? "무승부" : lobby.esc(names[G.win]) + " 승리!", G.why || G.moves + "수 만에 끝났다."); }
 function stoneAt(x, y, c, a){ const g = ctx.createRadialGradient(x - 5, y - 6, 2, x, y, 18); if (c === 1){ g.addColorStop(0, "#5a5f6b"); g.addColorStop(1, "#0d0f14"); } else { g.addColorStop(0, "#ffffff"); g.addColorStop(1, "#cfc9b8"); }
   ctx.globalAlpha = a; ctx.fillStyle = "rgba(60,35,5,.35)"; ctx.beginPath(); ctx.arc(x + 2, y + 3, 17, 0, 7); ctx.fill(); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, 17, 0, 7); ctx.fill(); ctx.globalAlpha = 1; }
@@ -70,13 +70,14 @@ function draw(){ ctx.setTransform(scale, 0, 0, scale, 0, 0); ctx.fillStyle = "#e
   if (G.last >= 0){ ctx.fillStyle = "#ff4b4b"; ctx.beginPath(); ctx.arc(M + (G.last % N) * C, M + Math.floor(G.last / N) * C, 5, 0, 7); ctx.fill(); }
   if (G.line.length){ ctx.strokeStyle = "#ffd23f"; ctx.lineWidth = 4; for (const i of G.line){ ctx.beginPath(); ctx.arc(M + (i % N) * C, M + Math.floor(i / N) * C, 19, 0, 7); ctx.stroke(); } }
   if (hover >= 0 && canPlay() && !G.b[hover]) stoneAt(M + (hover % N) * C, M + Math.floor(hover / N) * C, G.turn, 0.45); }
-function canPlay(){ return MODE && !G.win && G.turn === mySide; }
+function canPlay(){ return MODE && !G.win && (MODE === "local" || G.turn === mySide); }
 function cell(e){ const r = cv.getBoundingClientRect(), x = Math.round(((e.clientX - r.left) / r.width * S - M) / C), y = Math.round(((e.clientY - r.top) / r.height * S - M) / C); return x >= 0 && x < N && y >= 0 && y < N ? y * N + x : -1; }
 cv.addEventListener("pointermove", e => { const h = cell(e); if (h !== hover){ hover = h; draw(); } });
 cv.addEventListener("pointerleave", () => { hover = -1; draw(); });
 cv.addEventListener("click", e => { const i = cell(e); if (i < 0 || !canPlay() || G.b[i]) return;
-  if (lobby.isHost()){ if (place(G, i, mySide)){ send(); sync(); } } else Room.toHost({t:"mv", i}); });
-$("resign").addEventListener("click", () => { if (!MODE || G.win) return; if (lobby.isHost()){ G.win = 3 - mySide; G.why = "기권"; send(); sync(); } else Room.toHost({t:"rs"}); });
+  if (MODE === "local"){ if (place(G, i, G.turn)) sync(); } else if (lobby.isHost()){ if (place(G, i, mySide)){ send(); sync(); } } else Room.toHost({t:"mv", i}); });
+$("resign").addEventListener("click", () => { if (!MODE || G.win) return; if (MODE === "local"){ G.win = 3 - G.turn; G.why = "기권"; sync(); } else if (lobby.isHost()){ G.win = 3 - mySide; G.why = "기권"; send(); sync(); } else Room.toHost({t:"rs"}); });
+$("quit").addEventListener("click", () => lobby.leave());
 function fit(){ const w = $("wrap"), side = Math.max(240, Math.min(w.clientWidth - 28, w.clientHeight - 28)), dpr = Math.min(window.devicePixelRatio || 1, 2); cv.style.width = cv.style.height = side + "px"; cv.width = cv.height = Math.round(side * dpr); scale = cv.width / S; draw(); }
 addEventListener("resize", fit); fit(); Auth.ensure(() => lobby.menu(""));
 </script>
