@@ -11,54 +11,87 @@
 </head>
 <body>
 <div id="app" class="game">
-  <div class="gbar">
-    <a class="chip" href="../index.html">← 오락실</a>
+  <header class="topbar">
+    <nav class="navl" aria-label="이동"><a class="nbtn" id="nav-home" href="../index.html">홈</a><button class="nbtn" id="nav-back" type="button">이전</button></nav>
     <div class="vs" aria-live="polite"><div class="pl" id="pl1"><i class="stone k"></i><span id="n1">흑</span></div><span style="color:var(--mist);font-size:1.1rem">대</span><div class="pl" id="pl2"><i class="stone w"></i><span id="n2">백</span></div></div>
-    <button class="chip" id="resign" hidden>기권</button><button class="chip" id="quit">나가기</button>
-  </div>
+    <div class="navr"><span id="nav-quick"></span><button class="nbtn act" id="resign" type="button" hidden>기권</button><button class="nbtn" id="nav-set" type="button">설정</button></div>
+  </header>
   <div class="wrap" id="wrap"><canvas id="cv" width="640" height="640" aria-label="오목판"></canvas><div class="panel" id="panel"></div></div>
   <div class="status" id="status" role="status"></div>
 </div>
 <script src="../lib/peerjs.min.js"></script>
 <script src="../lib/auth.js"></script>
 <script src="../lib/room.js"></script>
+<script src="../lib/nav.js"></script>
 <script src="../lib/lobby.js"></script>
 <script>
 // ===== 규칙 (화면 없이도 돌아가는 부분) =====
 // ===RULES-START===
-const N = 15;
-function fresh(){ return {b:new Array(N * N).fill(0), turn:1, last:-1, win:0, line:[], moves:0}; }
-// 방금 둔 돌에서 가로·세로·대각선으로 이어진 돌을 세어 5개 이상이면 그 칸들을 돌려준다
-function winLine(b, i){ const x = i % N, y = Math.floor(i / N), c = b[i];
-  for (const [dx, dy] of [[1, 0], [0, 1], [1, 1], [1, -1]]){ const cells = [i];
-    for (const s of [1, -1]){ let nx = x + dx * s, ny = y + dy * s; while (nx >= 0 && nx < N && ny >= 0 && ny < N && b[ny * N + nx] === c){ cells.push(ny * N + nx); nx += dx * s; ny += dy * s; } }
-    if (cells.length >= 5) return cells; }
+const N = 15, DIRS = [[1, 0], [0, 1], [1, 1], [1, -1]];
+// 규칙(rule): "free" 금지 수 없음 / "33" 흑백 모두 쌍삼 금지 / "renju" 렌주룰(흑만 쌍삼·쌍사·장목 금지, 흑은 정확히 다섯이어야 승리)
+const RULES = {free:"자유", "33":"쌍삼 금지", renju:"렌주룰"};
+function fresh(rule){ return {b:new Array(N * N).fill(0), turn:1, last:-1, win:0, line:[], moves:0, rule:RULES[rule] ? rule : "free"}; }
+const cellAt = (b, x, y) => x < 0 || y < 0 || x >= N || y >= N ? -1 : b[y * N + x];
+// i에 놓인 돌에서 한 방향으로 이어진 같은 색 돌의 양 끝. i로부터 몇 칸인지로 돌려준다 (lo <= 0 <= hi)
+function span(b, i, dx, dy){ const x = i % N, y = Math.floor(i / N), c = b[i]; let lo = 0, hi = 0; while (cellAt(b, x + dx * (hi + 1), y + dy * (hi + 1)) === c) hi++; while (cellAt(b, x + dx * (lo - 1), y + dy * (lo - 1)) === c) lo--; return [lo, hi]; }
+// 다섯인지: exact면 정확히 다섯 개만, 아니면 다섯 개 이상
+const isFive = (len, exact) => exact ? len === 5 : len >= 5;
+// 방금 둔 돌이 만든 다섯의 칸들. 없으면 null
+function winLine(b, i, exact){ const x = i % N, y = Math.floor(i / N);
+  for (const [dx, dy] of DIRS){ const [lo, hi] = span(b, i, dx, dy); if (!isFive(hi - lo + 1, exact)) continue; const cells = []; for (let k = lo; k <= hi; k++) cells.push((y + dy * k) * N + x + dx * k); return cells; }
   return null; }
+// 이 방향에서, 한 수만 더 두면 (i의 돌을 포함한) 다섯이 되는 빈칸들. i로부터 몇 칸인지로, 작은 쪽부터 돌려준다
+function fivePoints(b, i, dx, dy, exact){ const x = i % N, y = Math.floor(i / N), c = b[i], out = [];
+  for (let k = -4; k <= 4; k++){ if (!k || cellAt(b, x + dx * k, y + dy * k) !== 0) continue; const q = (y + dy * k) * N + x + dx * k; b[q] = c; const [lo, hi] = span(b, q, dx, dy); b[q] = 0; if (isFive(hi - lo + 1, exact) && k + lo <= 0 && k + hi >= 0) out.push(k); }
+  return out; }
+// 이 방향의 '사' 개수. 양쪽이 다 열린 넷(_XXXX_)은 다섯이 되는 자리가 둘이어도 사 하나로 센다. 한 줄에서 사가 둘 생기는 모양(X_XXX_X 등)은 둘로 센다
+function fours(b, i, dx, dy, exact){ const p = fivePoints(b, i, dx, dy, exact); if (p.length < 2) return p.length; const [lo, hi] = span(b, i, dx, dy); return p.length === 2 && hi - lo + 1 === 4 && p[0] === lo - 1 && p[1] === hi + 1 ? 1 : 2; }
+// 양쪽이 다 열린 넷인지: 이어진 돌이 넷이고 양 끝 빈칸 어느 쪽에 두어도 다섯이 된다
+function straightFour(b, i, dx, dy, exact){ const [lo, hi] = span(b, i, dx, dy); if (hi - lo + 1 !== 4) return false; const p = fivePoints(b, i, dx, dy, exact); return p.includes(lo - 1) && p.includes(hi + 1); }
+// 이 방향으로 '열린 삼'인지: 한 수만 더 두면 열린 넷이 된다. 렌주룰에서는 그 한 수가 금지 수면 삼으로 치지 않는다
+function openThree(b, i, dx, dy, rule, depth){ const exact = rule === "renju", x = i % N, y = Math.floor(i / N), c = b[i]; if (fivePoints(b, i, dx, dy, exact).length) return false;
+  for (let k = -3; k <= 3; k++){ if (!k || cellAt(b, x + dx * k, y + dy * k) !== 0) continue; const q = (y + dy * k) * N + x + dx * k; b[q] = c; const ok = straightFour(b, i, dx, dy, exact) && span(b, i, dx, dy)[0] <= k && span(b, i, dx, dy)[1] >= k; b[q] = 0;
+    if (ok && !(exact && depth > 0 && forbidden(b, q, c, rule, depth - 1))) return true; }
+  return false; }
+// 색 c가 빈칸 i에 둘 수 없는 이유. 둘 수 있으면 "". 다섯이 되는 수는 언제나 둘 수 있다
+function forbidden(b, i, c, rule, depth){ if (rule === "free" || !RULES[rule] || (rule === "renju" && c !== 1) || b[i]) return ""; const exact = rule === "renju", d = depth == null ? 2 : depth; let why = ""; b[i] = c;
+  if (!winLine(b, i, exact)){
+    if (exact && DIRS.some(([dx, dy]) => { const [lo, hi] = span(b, i, dx, dy); return hi - lo + 1 >= 6; })) why = "장목";
+    else { if (exact){ let f = 0; for (const [dx, dy] of DIRS) f += fours(b, i, dx, dy, true); if (f >= 2) why = "쌍사"; }
+      if (!why){ let t = 0; for (const [dx, dy] of DIRS) if (openThree(b, i, dx, dy, rule, exact ? d : 0)) t++; if (t >= 2) why = "쌍삼"; } } }
+  b[i] = 0; return why; }
 // 색 c(1 흑, 2 백)가 i번 칸에 둔다. 둘 수 없으면 false. win: 0 진행 중, 1 흑 승, 2 백 승, 3 무승부
-function place(g, i, c){ if (g.win || !(i >= 0 && i < N * N) || g.b[i] || g.turn !== c) return false;
-  g.b[i] = c; g.last = i; g.moves++; const L = winLine(g.b, i);
+function place(g, i, c){ if (g.win || !(i >= 0 && i < N * N) || g.b[i] || g.turn !== c || forbidden(g.b, i, c, g.rule)) return false;
+  g.b[i] = c; g.last = i; g.moves++; const L = winLine(g.b, i, g.rule === "renju" && c === 1);
   if (L){ g.win = c; g.line = L; } else if (g.moves === N * N) g.win = 3; else g.turn = 3 - c; return true; }
+// 색 c가 지금 둘 수 없는 빈칸들: {칸 번호: 이유}. 가까이에 자기 돌이 넷 넘게 있는 칸만 살핀다
+function forbiddenMap(g, c){ const out = {}; if (g.rule === "free" || (g.rule === "renju" && c !== 1)) return out;
+  for (let i = 0; i < N * N; i++){ if (g.b[i]) continue; const x = i % N, y = Math.floor(i / N); let near = 0; for (let yy = Math.max(0, y - 4); yy <= Math.min(N - 1, y + 4) && near < 4; yy++) for (let xx = Math.max(0, x - 4); xx <= Math.min(N - 1, x + 4); xx++) if (g.b[yy * N + xx] === c) near++;
+    if (near < 4) continue; const w = forbidden(g.b, i, c, g.rule); if (w) out[i] = w; }
+  return out; }
 // ===RULES-END===
 
 const cv = document.getElementById("cv"), ctx = cv.getContext("2d"), $ = id => document.getElementById(id);
 const S = 640, M = 40, C = 40;
-let G = fresh(), MODE = null, ids = ["", "", ""], names = ["", "흑", "백"], mySide = 0, seq = 0, lastSeq = -1, hover = -1, scale = 1;
-const lobby = Lobby({game:"omok", title:"<em>오목</em>", panel:$("panel"), sides:["흑", "백"],
+let G = fresh(), marks = {}, note = "", MODE = null, ids = ["", "", ""], names = ["", "흑", "백"], mySide = 0, seq = 0, lastSeq = -1, hover = -1, scale = 1;
+const lobby = Lobby({game:"omok", title:"<em>오목</em>", panel:$("panel"),
   desc:"가로, 세로, 대각선 어느 쪽이든 내 돌 다섯 개를 먼저 나란히 놓으면 이긴다.",
-  rules:["판의 줄이 만나는 점을 눌러 돌을 놓는다. 흑이 먼저 둔다.", "가로, 세로, 대각선으로 다섯 개 이상 이어지면 승리다. 삼삼 같은 금지 수는 없다.", "한 번 둔 돌은 무를 수 없다. 질 것 같으면 '기권'을 누를 수 있다.", "판마다 흑과 백이 바뀐다."],
-  onStart(c){ lastSeq = -1; G = fresh();
-    if (c.local){ MODE = "local"; mySide = 0; names = c.round % 2 ? ["", c.names[1], c.names[0]] : ["", c.names[0], c.names[1]]; }
-    else { MODE = "online"; const k = c.players[c.round % 2], w = c.players[1 - c.round % 2]; ids = ["", k.id, w.id]; names = ["", k.name, w.name]; mySide = c.me === k.id ? 1 : 2; if (c.isHost) send(); }
+  rules:["판의 줄이 만나는 점을 눌러 돌을 놓는다. 흑이 먼저 둔다. 다섯 개가 이어지면 승리다.", "규칙은 방장이 대기실에서 고른다.", "쌍삼 금지: 흑과 백 모두, 한 수로 '열린 삼'을 두 개 만드는 자리에는 둘 수 없다. 여섯 개 이상 이어져도 승리다.", "렌주룰: 먼저 두는 흑에게만 쌍삼, 쌍사, 장목(여섯 개 이상)이 금지되고, 흑은 정확히 다섯 개여야 이긴다. 백은 제한이 없다.", "자유: 금지 수가 없다. 여섯 개 이상 이어져도 승리다.", "둘 수 없는 자리는 내 차례에 빨간 ✕로 보인다. 다섯이 완성되는 수는 금지 자리여도 둘 수 있다.", "한 번 둔 돌은 무를 수 없다. 질 것 같으면 '기권'을 누를 수 있다. 판마다 흑과 백이 바뀐다."],
+  opts:{online:[{key:"rule", label:"규칙", choices:[["33", "쌍삼 금지"], ["renju", "렌주룰"], ["free", "자유 (금지 수 없음)"]], def:"33"}]},
+  onStart(c){ lastSeq = -1; note = ""; G = fresh(c.opt.rule);
+    { MODE = "online"; const k = c.players[c.round % 2], w = c.players[1 - c.round % 2]; ids = ["", k.id, w.id]; names = ["", k.name, w.name]; mySide = c.me === k.id ? 1 : 2; if (c.isHost) send(); }
     sync(); },
-  onData(d, from){ if (lobby.isHost()){ const side = from === ids[1] ? 1 : 2; if (d.t === "mv"){ if (place(G, +d.i, side)){ send(); sync(); } } else if (d.t === "rs" && !G.win){ G.win = 3 - side; G.why = "기권"; send(); sync(); } }
-    else if (d.t === "st"){ if (d.q <= lastSeq) return; lastSeq = d.q; G = {b:String(d.b).split("").map(Number), turn:d.turn, last:d.last, win:d.win, line:d.line || [], moves:d.moves, why:d.why}; sync(); } },
+  onData(d, from){ if (lobby.isHost()){ const side = from === ids[1] ? 1 : 2; if (d.t === "mv"){ if (place(G, +d.i, side)){ note = ""; send(); sync(); } } else if (d.t === "rs" && !G.win){ G.win = 3 - side; G.why = "기권"; send(); sync(); } }
+    else if (d.t === "st"){ if (d.q <= lastSeq) return; lastSeq = d.q; G = {b:String(d.b).split("").map(Number), turn:d.turn, last:d.last, win:d.win, line:d.line || [], moves:d.moves, why:d.why, rule:RULES[d.rule] ? d.rule : "free"}; note = ""; sync(); } },
   onLeft(id, p){ if (!G.win){ G.win = id === ids[1] ? 2 : 1; G.why = (p ? p.name : "상대") + "이(가) 방을 나감"; sync(); } },
-  onLobby(){ MODE = null; }, onExit(){ MODE = null; G = fresh(); names = ["", "흑", "백"]; sync(); } });
+  onLobby(){ MODE = null; }, onExit(){ MODE = null; G = fresh(); marks = {}; note = ""; names = ["", "흑", "백"]; sync(); } });
 // 방장이 판 전체를 보내 준다
-function send(){ Room.broadcast({t:"st", q:++seq, b:G.b.join(""), turn:G.turn, last:G.last, win:G.win, line:G.line, moves:G.moves, why:G.why || ""}); }
+function send(){ Room.broadcast({t:"st", q:++seq, b:G.b.join(""), turn:G.turn, last:G.last, win:G.win, line:G.line, moves:G.moves, why:G.why || "", rule:G.rule}); }
 function sync(){ $("n1").textContent = names[1]; $("n2").textContent = names[2]; const playing = MODE && !G.win;
   $("pl1").classList.toggle("on", playing && G.turn === 1); $("pl2").classList.toggle("on", playing && G.turn === 2); $("resign").hidden = !playing; let s = "";
-  if (playing) s = MODE === "online" ? (G.turn === mySide ? "내 차례다. 둘 곳을 누른다." : names[G.turn] + " 차례를 기다린다.") + " 나는 " + (mySide === 1 ? "흑" : "백") + "이다." : (names[G.turn] === (G.turn === 1 ? "흑" : "백") ? names[G.turn] : names[G.turn] + " (" + (G.turn === 1 ? "흑" : "백") + ")") + " 차례";
+  // 내 차례면 둘 수 없는 자리를 미리 찾아 둔다 (판에 ✕로 그린다)
+  marks = playing && G.turn === mySide ? forbiddenMap(G, mySide) : {};
+  if (playing) s = note || (G.turn === mySide ? "내 차례다. 둘 곳을 누른다." : names[G.turn] + " 차례를 기다린다.") + " 나는 " + (mySide === 1 ? "흑" : "백") + "이다. 규칙: " + RULES[G.rule] + ".";
   $("status").textContent = s; draw(); if (MODE && G.win) lobby.result(G.win === 3 ? "무승부" : lobby.esc(names[G.win]) + " 승리!", G.why || G.moves + "수 만에 끝났다."); }
 function stoneAt(x, y, c, a){ const g = ctx.createRadialGradient(x - 5, y - 6, 2, x, y, 18); if (c === 1){ g.addColorStop(0, "#5a5f6b"); g.addColorStop(1, "#0d0f14"); } else { g.addColorStop(0, "#ffffff"); g.addColorStop(1, "#cfc9b8"); }
   ctx.globalAlpha = a; ctx.fillStyle = "rgba(60,35,5,.35)"; ctx.beginPath(); ctx.arc(x + 2, y + 3, 17, 0, 7); ctx.fill(); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, 17, 0, 7); ctx.fill(); ctx.globalAlpha = 1; }
@@ -69,15 +102,16 @@ function draw(){ ctx.setTransform(scale, 0, 0, scale, 0, 0); ctx.fillStyle = "#e
   for (let i = 0; i < N * N; i++) if (G.b[i]) stoneAt(M + (i % N) * C, M + Math.floor(i / N) * C, G.b[i], 1);
   if (G.last >= 0){ ctx.fillStyle = "#ff4b4b"; ctx.beginPath(); ctx.arc(M + (G.last % N) * C, M + Math.floor(G.last / N) * C, 5, 0, 7); ctx.fill(); }
   if (G.line.length){ ctx.strokeStyle = "#ffd23f"; ctx.lineWidth = 4; for (const i of G.line){ ctx.beginPath(); ctx.arc(M + (i % N) * C, M + Math.floor(i / N) * C, 19, 0, 7); ctx.stroke(); } }
-  if (hover >= 0 && canPlay() && !G.b[hover]) stoneAt(M + (hover % N) * C, M + Math.floor(hover / N) * C, G.turn, 0.45); }
-function canPlay(){ return MODE && !G.win && (MODE === "local" || G.turn === mySide); }
+  ctx.strokeStyle = "#d2281e"; ctx.lineWidth = 3.5; ctx.lineCap = "round"; for (const k in marks){ const x = M + (k % N) * C, y = M + Math.floor(k / N) * C; ctx.beginPath(); ctx.moveTo(x - 8, y - 8); ctx.lineTo(x + 8, y + 8); ctx.moveTo(x + 8, y - 8); ctx.lineTo(x - 8, y + 8); ctx.stroke(); }
+  if (hover >= 0 && canPlay() && !G.b[hover] && !marks[hover]) stoneAt(M + (hover % N) * C, M + Math.floor(hover / N) * C, G.turn, 0.45); }
+function canPlay(){ return MODE && !G.win && G.turn === mySide; }
 function cell(e){ const r = cv.getBoundingClientRect(), x = Math.round(((e.clientX - r.left) / r.width * S - M) / C), y = Math.round(((e.clientY - r.top) / r.height * S - M) / C); return x >= 0 && x < N && y >= 0 && y < N ? y * N + x : -1; }
 cv.addEventListener("pointermove", e => { const h = cell(e); if (h !== hover){ hover = h; draw(); } });
 cv.addEventListener("pointerleave", () => { hover = -1; draw(); });
 cv.addEventListener("click", e => { const i = cell(e); if (i < 0 || !canPlay() || G.b[i]) return;
-  if (MODE === "local"){ if (place(G, i, G.turn)) sync(); } else if (lobby.isHost()){ if (place(G, i, mySide)){ send(); sync(); } } else Room.toHost({t:"mv", i}); });
-$("resign").addEventListener("click", () => { if (!MODE || G.win) return; if (MODE === "local"){ G.win = 3 - G.turn; G.why = "기권"; sync(); } else if (lobby.isHost()){ G.win = 3 - mySide; G.why = "기권"; send(); sync(); } else Room.toHost({t:"rs"}); });
-$("quit").addEventListener("click", () => lobby.leave());
+  const why = marks[i] || forbidden(G.b, i, mySide, G.rule); if (why){ note = why + "이라 둘 수 없는 자리다. 다른 곳에 둔다."; sync(); return; } note = "";
+  if (lobby.isHost()){ if (place(G, i, mySide)){ send(); sync(); } } else Room.toHost({t:"mv", i}); });
+$("resign").addEventListener("click", () => { if (!MODE || G.win) return; if (lobby.isHost()){ G.win = 3 - mySide; G.why = "기권"; send(); sync(); } else Room.toHost({t:"rs"}); });
 function fit(){ const w = $("wrap"), side = Math.max(240, Math.min(w.clientWidth - 28, w.clientHeight - 28)), dpr = Math.min(window.devicePixelRatio || 1, 2); cv.style.width = cv.style.height = side + "px"; cv.width = cv.height = Math.round(side * dpr); scale = cv.width / S; draw(); }
 addEventListener("resize", fit); fit(); Auth.ensure(() => lobby.menu(""));
 </script>

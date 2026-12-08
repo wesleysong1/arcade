@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>원카드 - 우리 반 오락실</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=Gothic+A1:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../lib/arcade.css">
+<style>
+.felt{background:#14553a;border:2px solid #2c8a61;border-radius:18px;padding:14px;display:flex;flex-direction:column;gap:14px;flex:1;min-height:0}
+.opps{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+.opp{background:rgba(0,0,0,.25);border:2px solid transparent;border-radius:12px;padding:8px 14px;text-align:center;min-width:120px}
+.opp.on{border-color:var(--gold)}
+.opp.out{opacity:.45}
+.opp b{font-family:var(--display);font-weight:400;font-size:1.25rem;display:block}
+.opp small{color:#cfe9dc}
+.mid{display:flex;gap:18px;align-items:center;justify-content:center;flex-wrap:wrap;flex:1}
+.card-ui{width:76px;height:108px;border-radius:10px;background:#fffdf6;color:#16181d;border:2px solid #c9c2ad;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:var(--display);line-height:1;box-shadow:0 3px 0 rgba(0,0,0,.35);flex:none;padding:0}
+.card-ui .rk{font-size:1.9rem}
+.card-ui .st{font-size:1.7rem;font-family:"Segoe UI Symbol","Apple Symbols","Noto Sans Symbols 2",sans-serif;font-variant-emoji:text}
+.card-ui.red{color:#d42b2b}
+.card-ui.jk .rk{font-size:1.15rem}
+.card-ui.back{background:repeating-linear-gradient(45deg,#2b63ff 0 8px,#1d2b63 8px 16px);border-color:#fff;color:#fff}
+button.card-ui{cursor:pointer}
+button.card-ui.can{transform:translateY(-10px);border-color:var(--gold);box-shadow:0 0 0 3px var(--gold),0 6px 0 rgba(0,0,0,.35)}
+button.card-ui:disabled{opacity:.55;cursor:default}
+.info{display:grid;gap:6px;justify-items:center;text-align:center}
+.suitnow{font-size:1.1rem}
+.pend{font-family:var(--display);font-size:1.5rem;color:#ffb3a8}
+.hand{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;padding-top:12px}
+.suitpick{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:8px}
+.suitpick button{width:60px;height:60px;border-radius:12px;border:2px solid var(--gold);background:#fffdf6;font-size:2rem;font-family:"Segoe UI Symbol","Apple Symbols",sans-serif;color:#16181d}
+.suitpick button.red{color:#d42b2b}
+.log{text-align:center;color:#e7f6ee;min-height:1.5em}
+</style>
+</head>
+<body>
+<div id="app" class="game">
+  <div class="gbar"><a class="chip" href="../index.html">← 오락실</a><div class="vs"><span>원카드</span></div><button class="chip" id="quit">나가기</button></div>
+  <div class="wrap" id="wrap" style="place-items:stretch center"><div class="board" id="board"></div><div class="panel" id="panel"></div></div>
+  <div class="status" id="status" role="status"></div>
+</div>
+<script src="../lib/peerjs.min.js"></script>
+<script src="../lib/auth.js"></script>
+<script src="../lib/room.js"></script>
+<script src="../lib/lobby.js"></script>
+<script>
+// ===== 원카드 규칙 (화면 없이도 돌아가는 부분) =====
+// ===RULES-START===
+// 카드: 무늬(S 스페이드, H 하트, D 다이아, C 클로버) + 숫자(A, 2~10, J, Q, K). 조커는 XB(흑백), XC(컬러)
+const SUITS = ["S", "H", "D", "C"], RANKS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
+const isJoker = c => c[0] === "X", suitOf = c => c[0], rankOf = c => c.slice(1);
+const attack = c => c === "XC" ? 7 : c === "XB" ? 5 : isJoker(c) ? 0 : rankOf(c) === "A" ? 3 : rankOf(c) === "2" ? 2 : 0;   // 다음 사람이 먹을 장수
+const power = c => c === "XC" ? 4 : c === "XB" ? 3 : isJoker(c) ? 0 : rankOf(c) === "A" ? 2 : rankOf(c) === "2" ? 1 : 0;    // 공격 카드의 세기
+function fullDeck(){ const d = ["XB", "XC"]; for (const s of SUITS) for (const r of RANKS) d.push(s + r); return d; }
+function shuffled(a, rnd){ const b = a.slice(); for (let i = b.length - 1; i > 0; i--){ const j = Math.floor(rnd() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; }
+function newGame(pids, rnd){ let deck = shuffled(fullDeck(), rnd); const n = pids.length === 2 ? 7 : pids.length === 3 ? 6 : 5, hands = {};
+  for (const id of pids) hands[id] = deck.splice(0, n);
+  let k = deck.findIndex(c => !isJoker(c) && !attack(c) && !["J", "Q", "K", "7"].includes(rankOf(c))); const top = deck.splice(k, 1)[0];
+  return {deck, pile:[top], hands, order:pids.slice(), out:[], turn:0, dir:1, top, suit:suitOf(top), pending:0, power:0, winner:"", log:"첫 카드가 놓였다."}; }
+// 지금 낼 수 있는 카드인가
+function playable(c, g){ if (g.pending > 0){ if (!attack(c) || power(c) < g.power) return false; return isJoker(c) || g.suit === "*" || suitOf(c) === g.suit || rankOf(c) === rankOf(g.top); }
+  if (isJoker(c) || g.suit === "*") return true; return suitOf(c) === g.suit || (!isJoker(g.top) && rankOf(c) === rankOf(g.top)); }
+const alive = g => g.order.filter(id => !g.out.includes(id));
+function advance(g, steps){ const n = g.order.length; for (let s = 0; s < steps; s++){ do { g.turn = (g.turn + g.dir + n) % n; } while (g.out.includes(g.order[g.turn])); } }
+function refill(g, rnd){ if (g.deck.length || g.pile.length <= 1) return; const top = g.pile.pop(); g.deck = shuffled(g.pile, rnd); g.pile = [top]; }
+// 카드를 낸다. pick: 7을 냈을 때 바꿀 무늬
+function play(g, id, c, pick, rnd){ if (g.winner || g.order[g.turn] !== id) return false; const h = g.hands[id], i = h.indexOf(c); if (i < 0 || !playable(c, g)) return false;
+  h.splice(i, 1); g.pile.push(c); g.top = c; g.suit = isJoker(c) ? "*" : suitOf(c); const r = isJoker(c) ? "" : rankOf(c); let steps = 1, note = "";
+  if (attack(c)){ g.pending += attack(c); g.power = power(c); note = " 다음 사람은 " + g.pending + "장을 먹어야 한다."; }
+  if (r === "7"){ g.suit = SUITS.includes(pick) ? pick : suitOf(c); note = " 무늬를 바꿨다."; }
+  if (r === "J"){ steps = 2; note = " 한 사람을 건너뛴다."; } else if (r === "Q"){ g.dir = -g.dir; if (alive(g).length === 2) steps = 2; note = " 방향이 바뀐다."; } else if (r === "K"){ steps = 0; note = " 한 번 더 낸다."; }
+  g.log = "{" + id + "}이(가) " + label(c) + "을(를) 냈다." + note;
+  if (!h.length){ g.winner = id; g.log += " 카드를 모두 털었다!"; return true; }
+  if (steps === 2 && alive(g).length === 2) steps = 0; advance(g, steps); return true; }
+// 카드를 뽑는다. 공격을 받고 있으면 쌓인 장수만큼 먹는다
+function draw(g, id, rnd){ if (g.winner || g.order[g.turn] !== id) return false; const n = g.pending || 1; let got = 0;
+  for (let k = 0; k < n; k++){ refill(g, rnd); if (!g.deck.length) break; g.hands[id].push(g.deck.pop()); got++; }
+  g.log = "{" + id + "}이(가) " + got + "장을 먹었다."; g.pending = 0; g.power = 0;
+  if (g.hands[id].length >= 20){ g.out.push(id); g.deck = shuffled(g.deck.concat(g.hands[id]), rnd); g.hands[id] = []; g.log += " 카드가 20장을 넘어 파산했다."; const a = alive(g); if (a.length === 1){ g.winner = a[0]; return true; } }
+  advance(g, 1); return true; }
+const SUITCH = {S:"♠", H:"♥", D:"♦", C:"♣"};
+function label(c){ return c === "XB" ? "흑백 조커" : c === "XC" ? "컬러 조커" : SUITCH[suitOf(c)] + rankOf(c); }
+// ===RULES-END===
+
+const $ = id => document.getElementById(id), esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let G = null, V = null, ME = "", PL = [], seq = 0, lastSeq = -1, on = false, pick7 = "";
+const lobby = Lobby({game:"onecard", title:"<em>원카드</em>", panel:$("panel"), modes:[["online", "온라인"]], sizes:[4], min:2,
+  desc:"바닥 카드와 무늬나 숫자가 같은 카드를 낸다. 손에 든 카드를 먼저 모두 털면 이긴다.",
+  rules:["바닥 카드와 무늬나 숫자가 같은 카드를 한 장 낸다. 낼 카드가 없으면 한 장 뽑고 차례를 넘긴다.", "공격 카드: 2는 2장, A는 3장, 흑백 조커 5장, 컬러 조커 7장을 다음 사람에게 먹인다.", "공격받으면 같거나 더 센 공격 카드로 받아칠 수 있다. 못 하면 쌓인 만큼 먹는다.", "J는 한 사람 건너뛰기, Q는 방향 바꾸기, K는 한 번 더, 7은 무늬 바꾸기. 조커는 언제든 낼 수 있다.", "손에 든 카드를 먼저 모두 털면 승리다. 카드가 20장이 되면 파산이다."],
+  onStart(c){ on = true; ME = c.me; PL = c.players; V = null; lastSeq = -1; pick7 = ""; if (c.isHost){ G = newGame(PL.map(p => p.id), Math.random); push(); } else render(); },
+  onData(d, from){ if (lobby.isHost()){ if (!G) return; if (d.t === "play"){ if (play(G, from, String(d.c), d.s, Math.random)) push(); } else if (d.t === "draw"){ if (draw(G, from, Math.random)) push(); } }
+    else if (d.t === "st"){ if (d.q <= lastSeq) return; lastSeq = d.q; V = d; render(); } },
+  onLeft(id, p){ if (!lobby.isHost() || !G || G.winner) return; if (!G.out.includes(id)){ const wasTurn = G.order[G.turn] === id; G.out.push(id); G.deck = G.deck.concat(G.hands[id] || []); G.hands[id] = []; G.log = (p ? p.name : "누군가") + "이(가) 방을 나갔다."; const a = alive(G); if (a.length <= 1) G.winner = a[0] || ""; else if (wasTurn) advance(G, 1); } push(); },
+  onLobby(){ on = false; $("board").innerHTML = ""; $("status").textContent = ""; }, onExit(){ on = false; G = null; V = null; $("board").innerHTML = ""; $("status").textContent = ""; } });
+const pname = id => { const p = PL.find(x => x.id === id); return p ? p.name : "?"; };
+// 방장이 사람마다 다른 화면 자료를 보낸다 (남의 패는 장수만)
+function viewFor(id){ const counts = {}; for (const k of G.order) counts[k] = G.hands[k].length;
+  return {t:"st", q:seq, hand:G.hands[id] || [], counts, order:G.order, out:G.out, turn:G.order[G.turn], dir:G.dir, top:G.top, suit:G.suit, pending:G.pending, power:G.power, deck:G.deck.length, winner:G.winner, log:G.log}; }
+function push(){ seq++; for (const p of PL){ if (p.id === "h") V = viewFor("h"); else Room.sendTo(p.id, viewFor(p.id)); } render(); }
+function act(o){ if (lobby.isHost()){ const ok = o.t === "play" ? play(G, "h", o.c, o.s, Math.random) : draw(G, "h", Math.random); if (ok) push(); } else Room.toHost(o); }
+function cardHTML(c, tag, extra){ const jk = isJoker(c), red = c === "XC" || (!jk && (suitOf(c) === "H" || suitOf(c) === "D"));
+  return `<${tag} class="card-ui${red ? " red" : ""}${jk ? " jk" : ""}${extra || ""}" ${tag === "button" ? `data-card="${c}" aria-label="${label(c)}"` : ""}><span class="rk">${jk ? (c === "XC" ? "컬러" : "흑백") : rankOf(c)}</span><span class="st">${jk ? "조커" : SUITCH[suitOf(c)]}</span></${tag}>`; }
+function render(){ if (!on) return; const B = $("board"); if (!V){ B.innerHTML = `<div class="box"><h3>카드를 나누는 중</h3></div>`; return; }
+  const myTurn = V.turn === ME && !V.winner, i0 = V.order.indexOf(ME), others = V.order.map((_, k) => V.order[(i0 + 1 + k) % V.order.length]).filter(id => id !== ME);
+  const log = esc(V.log).replace(/\{(\w+)\}/g, (m, id) => esc(pname(id)));
+  let h = `<div class="felt"><div class="opps">${others.map(id => `<div class="opp${V.turn === id ? " on" : ""}${V.out.includes(id) ? " out" : ""}"><b>${esc(pname(id))}</b><small>${V.out.includes(id) ? "빠짐" : V.counts[id] + "장" + (V.counts[id] === 1 ? " · 원카드!" : "")}</small></div>`).join("")}</div>
+    <div class="mid"><div class="info"><div class="card-ui back"><span class="rk">${V.deck}</span><span style="font-size:.8rem;font-family:var(--body)">남은 카드</span></div></div>
+      ${cardHTML(V.top, "div")}
+      <div class="info"><div class="suitnow">지금 무늬: <strong style="font-size:1.6rem" class="st">${V.suit === "*" ? "아무거나" : SUITCH[V.suit]}</strong></div><div>방향 ${V.dir === 1 ? "→" : "←"} ${esc(V.order.filter(id => !V.out.includes(id)).map(pname).join(V.dir === 1 ? " → " : " ← "))}</div>${V.pending ? `<div class="pend">공격 ${V.pending}장!</div>` : ""}
+        <button class="btn small" id="draw" ${myTurn ? "" : "disabled"}>${V.pending ? V.pending + "장 먹기" : "한 장 뽑기"}</button></div></div>
+    <p class="log">${log}</p>${pick7 ? `<div class="box" style="text-align:center"><h3>바꿀 무늬를 고른다</h3><div class="suitpick">${SUITS.map(s => `<button data-suit="${s}" class="${s === "H" || s === "D" ? "red" : ""}" aria-label="${SUITCH[s]}">${SUITCH[s]}</button>`).join("")}</div></div>` : ""}
+    <div class="hand" aria-label="내 카드">${V.hand.map(c => cardHTML(c, "button", myTurn && playable(c, V) ? " can" : "") ).join("")}</div></div>`;
+  B.innerHTML = h; B.querySelectorAll("button.card-ui").forEach(b => { if (!b.classList.contains("can")) b.disabled = true; });
+  $("status").textContent = V.winner ? "" : myTurn ? (V.pending ? "공격받았다. 받아칠 카드를 내거나 " + V.pending + "장을 먹는다." : "내 차례다. 올라온 카드 중 하나를 내거나 한 장 뽑는다.") : pname(V.turn) + " 차례를 기다린다.";
+  if (V.winner) lobby.result(esc(pname(V.winner)) + " 승리!", V.log.replace(/\{(\w+)\}/g, (m, id) => pname(id))); }
+$("board").addEventListener("click", e => { const b = e.target.closest("button"); if (!b || b.disabled || !V) return;
+  if (b.id === "draw"){ pick7 = ""; act({t:"draw"}); } else if (b.dataset.card){ const c = b.dataset.card; if (!isJoker(c) && rankOf(c) === "7"){ pick7 = c; render(); } else { pick7 = ""; act({t:"play", c}); } }
+  else if (b.dataset.suit && pick7){ const c = pick7; pick7 = ""; act({t:"play", c, s:b.dataset.suit}); } });
+$("quit").addEventListener("click", () => lobby.leave());
+Auth.ensure(() => lobby.menu(""));
+</script>
+</body>
+</html>

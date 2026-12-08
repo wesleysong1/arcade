@@ -16,11 +16,11 @@
 </head>
 <body>
 <div id="app" class="game">
-  <div class="gbar">
-    <a class="chip" href="../index.html">← 오락실</a>
+  <header class="topbar">
+    <nav class="navl" aria-label="이동"><a class="nbtn" id="nav-home" href="../index.html">홈</a><button class="nbtn" id="nav-back" type="button">이전</button></nav>
     <div class="vs" aria-live="polite"><div class="pl" id="pl1"><i class="stone w"></i><span id="n1">백</span></div><span style="color:var(--mist);font-size:1.1rem">대</span><div class="pl" id="pl2"><i class="stone k"></i><span id="n2">흑</span></div></div>
-    <button class="chip" id="resign" hidden>기권</button><button class="chip" id="quit">나가기</button>
-  </div>
+    <div class="navr"><span id="nav-quick"></span><button class="nbtn act" id="resign" type="button" hidden>기권</button><button class="nbtn" id="nav-set" type="button">설정</button></div>
+  </header>
   <div class="wrap" id="wrap"><canvas id="cv" width="640" height="640" aria-label="체스판"></canvas>
     <div class="promo" id="promo" hidden role="dialog" aria-label="승진할 말 고르기"><button data-p="q" aria-label="퀸">♛</button><button data-p="r" aria-label="룩">♜</button><button data-p="b" aria-label="비숍">♝</button><button data-p="n" aria-label="나이트">♞</button></div>
     <div class="panel" id="panel"></div></div>
@@ -29,6 +29,7 @@
 <script src="../lib/peerjs.min.js"></script>
 <script src="../lib/auth.js"></script>
 <script src="../lib/room.js"></script>
+<script src="../lib/nav.js"></script>
 <script src="../lib/lobby.js"></script>
 <script>
 // ===== 체스 규칙 (화면 없이도 돌아가는 부분) =====
@@ -84,12 +85,11 @@ function perft(g, d){ if (d === 0) return 1; let n = 0; for (const m of legalMov
 const cv = document.getElementById("cv"), ctx = cv.getContext("2d"), $ = id => document.getElementById(id);
 const S = 640, C = 80, GLYPH = {k:"♚", q:"♛", r:"♜", b:"♝", n:"♞", p:"♟︎"};
 let G = newGame(), seen = {}, MODE = null, white = "", black = "", names = {w:"백", b:"흑"}, mySide = "", sel = -1, moves = [], pend = null, scale = 1, seq = 0, lastSeq = -1;
-const lobby = Lobby({game:"chess", title:"<em>체스</em>", panel:$("panel"), sides:["백", "흑"],
+const lobby = Lobby({game:"chess", title:"<em>체스</em>", panel:$("panel"),
   desc:"상대 킹을 피할 곳 없이 공격하면(체크메이트) 이긴다. 백이 먼저 둔다.",
-  rules:["말을 누르면 갈 수 있는 칸이 점으로 보인다. 그 칸을 누르면 움직인다.", "자기 킹이 공격받게 되는 수는 둘 수 없다. 캐슬링, 앙파상, 폰 승진까지 모두 된다.", "둘 수 있는 수가 없는데 체크가 아니면 무승부다. 같은 모양이 세 번 반복되어도 무승부다.", "질 것 같으면 '기권'을 누를 수 있다.", "온라인에서는 판마다 백과 흑이 바뀐다. 자기 말이 아래쪽에 보인다."],
+  rules:["말을 누르면 갈 수 있는 칸이 점으로 보인다. 그 칸을 누르면 움직인다.", "자기 킹이 공격받게 되는 수는 둘 수 없다. 캐슬링, 앙파상, 폰 승진까지 모두 된다.", "둘 수 있는 수가 없는데 체크가 아니면 무승부다. 같은 모양이 세 번 반복되어도 무승부다.", "질 것 같으면 '기권'을 누를 수 있다.", "판마다 백과 흑이 바뀐다. 자기 말이 아래쪽에 보인다."],
   onStart(c){ sel = -1; pend = null; lastSeq = -1; $("promo").hidden = true;
-    if (c.local){ MODE = "local"; mySide = ""; names = c.round % 2 ? {w:c.names[1], b:c.names[0]} : {w:c.names[0], b:c.names[1]}; G = newGame(); seen = {}; sync(); }
-    else { MODE = "online"; const ps = c.players, w = ps[c.round % 2], b = ps[1 - c.round % 2]; white = w.id; black = b.id; names = {w:w.name, b:b.name}; mySide = c.me === white ? "w" : "b"; G = newGame(); seen = {}; if (c.isHost) send(); sync(); } },
+    { MODE = "online"; const ps = c.players, w = ps[c.round % 2], b = ps[1 - c.round % 2]; white = w.id; black = b.id; names = {w:w.name, b:b.name}; mySide = c.me === white ? "w" : "b"; G = newGame(); seen = {}; if (c.isHost) send(); sync(); } },
   onData(d, from){ if (lobby.isHost()){ if (d.t === "mv"){ const side = from === white ? "w" : "b"; if (G.turn !== side) return; const n = play(G, {f:+d.a, t:+d.b, p:d.p || undefined}, seen); if (n){ G = n; send(); sync(); } } else if (d.t === "rs" && !G.result){ G.result = from === white ? "b" : "w"; G.reason = "기권"; send(); sync(); } }
     else if (d.t === "st"){ if (d.q <= lastSeq) return; lastSeq = d.q; G = {b:d.b.split(""), turn:d.turn, castle:d.castle, ep:d.ep, half:d.half, last:d.last, result:d.result, reason:d.reason}; sel = -1; sync(); } },
   onLeft(id, p){ if (!G.result){ G.result = id === white ? "b" : "w"; G.reason = (p ? p.name : "상대") + "이(가) 방을 나감"; sync(); } },
@@ -98,17 +98,16 @@ function send(){ Room.broadcast({t:"st", q:++seq, b:G.b.join(""), turn:G.turn, c
 const flip = () => mySide === "b";
 function sync(){ $("n1").textContent = names.w; $("n2").textContent = names.b; const playing = MODE && !G.result; $("pl1").classList.toggle("on", playing && G.turn === "w"); $("pl2").classList.toggle("on", playing && G.turn === "b"); $("resign").hidden = !playing;
   moves = playing ? legalMoves(G) : []; let s = "";
-  if (playing){ const chk = inCheck(G, G.turn) ? " 체크!" : ""; s = MODE === "online" ? (G.turn === mySide ? "내 차례다." : names[G.turn] + " 차례를 기다린다.") + " 나는 " + (mySide === "w" ? "백" : "흑") + "이다." + chk : (names[G.turn] === (G.turn === "w" ? "백" : "흑") ? names[G.turn] : names[G.turn] + " (" + (G.turn === "w" ? "백" : "흑") + ")") + " 차례." + chk; }
+  if (playing){ const chk = inCheck(G, G.turn) ? " 체크!" : ""; s = (G.turn === mySide ? "내 차례다." : names[G.turn] + " 차례를 기다린다.") + " 나는 " + (mySide === "w" ? "백" : "흑") + "이다." + chk; }
   $("status").textContent = s; draw(); if (MODE && G.result) lobby.result(G.result === "d" ? "무승부" : lobby.esc(names[G.result]) + " 승리!", G.reason); }
-function doMove(m){ if (MODE === "local"){ const n = play(G, m, seen); if (n){ G = n; sel = -1; sync(); } } else if (lobby.isHost()){ const n = play(G, m, seen); if (n){ G = n; sel = -1; send(); sync(); } } else { Room.toHost({t:"mv", a:m.f, b:m.t, p:m.p || ""}); sel = -1; draw(); } }
-const canPlay = () => MODE && !G.result && (MODE === "local" || G.turn === mySide);
+function doMove(m){ if (lobby.isHost()){ const n = play(G, m, seen); if (n){ G = n; sel = -1; send(); sync(); } } else { Room.toHost({t:"mv", a:m.f, b:m.t, p:m.p || ""}); sel = -1; draw(); } }
+const canPlay = () => MODE && !G.result && G.turn === mySide;
 function sqAt(e){ const r = cv.getBoundingClientRect(); let c = Math.floor((e.clientX - r.left) / r.width * 8), rr = Math.floor((e.clientY - r.top) / r.height * 8); if (c < 0 || c > 7 || rr < 0 || rr > 7) return -1; if (flip()){ c = 7 - c; rr = 7 - rr; } return rr * 8 + c; }
 cv.addEventListener("click", e => { if (!canPlay() || !$("promo").hidden) return; const sq = sqAt(e); if (sq < 0) return;
   if (sel >= 0){ const ms = moves.filter(m => m.f === sel && m.t === sq); if (ms.length){ if (ms[0].p){ pend = {f:sel, t:sq}; $("promo").hidden = false; $("promo").querySelector("button").focus(); } else doMove(ms[0]); return; } }
   sel = G.b[sq] !== "." && colorOf(G.b[sq]) === G.turn ? sq : -1; draw(); });
 $("promo").addEventListener("click", e => { const b = e.target.closest("[data-p]"); if (!b || !pend) return; $("promo").hidden = true; const m = {f:pend.f, t:pend.t, p:b.dataset.p}; pend = null; doMove(m); });
-$("resign").addEventListener("click", () => { if (!MODE || G.result) return; if (MODE === "local"){ G.result = G.turn === "w" ? "b" : "w"; G.reason = "기권"; sync(); } else if (lobby.isHost()){ G.result = mySide === "w" ? "b" : "w"; G.reason = "기권"; send(); sync(); } else Room.toHost({t:"rs"}); });
-$("quit").addEventListener("click", () => lobby.leave());
+$("resign").addEventListener("click", () => { if (!MODE || G.result) return; if (lobby.isHost()){ G.result = mySide === "w" ? "b" : "w"; G.reason = "기권"; send(); sync(); } else Room.toHost({t:"rs"}); });
 function draw(){ ctx.setTransform(scale, 0, 0, scale, 0, 0); const f = flip(), xy = sq => { let r = sq >> 3, c = sq & 7; if (f){ r = 7 - r; c = 7 - c; } return [c * C, r * C]; };
   for (let sq = 0; sq < 64; sq++){ const [x, y] = xy(sq); ctx.fillStyle = ((sq >> 3) + (sq & 7)) % 2 ? "#7d945d" : "#eeeed5"; ctx.fillRect(x, y, C, C); }
   if (G.last) for (const sq of G.last){ const [x, y] = xy(sq); ctx.fillStyle = "rgba(255,210,63,.45)"; ctx.fillRect(x, y, C, C); }

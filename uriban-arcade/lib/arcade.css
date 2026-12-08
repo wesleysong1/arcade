@@ -1,0 +1,101 @@
+/* 우리 반 오락실 공용 모양. 배치: 오락실 남색 바탕, 금색 강조, 위에 한 줄 상태줄, 가운데 경기판, 그 위에 뜨는 설정 판 */
+:root{
+  --room:#0c1330; --rail:#1d2b63; --edge:#3a4fa8; --red:#ff4b4b; --blue:#2b63ff; --gold:#ffd23f; --mist:#a9b6e6;
+  --display:"Do Hyeon","Gothic A1","Apple SD Gothic Neo","Malgun Gothic",sans-serif;
+  --body:"Gothic A1","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--room);color:#fff;font-family:var(--body);font-size:16px;line-height:1.5;
+  background-image:radial-gradient(90% 70% at 50% 0%,#1a2560 0%,var(--room) 70%);background-attachment:fixed}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;-webkit-tap-highlight-color:transparent}
+a{color:inherit}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+h1,h2,h3{font-family:var(--display);font-weight:400;margin:0;text-wrap:balance}
+.num{font-variant-numeric:tabular-nums}
+.chip{display:inline-block;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.06);border-radius:999px;padding:5px 14px;font-size:.9rem;text-decoration:none;white-space:nowrap}
+.btn{border:0;border-radius:12px;padding:12px 22px;background:var(--gold);color:#1b1503;font-family:var(--display);font-size:1.4rem;line-height:1.1;text-decoration:none;display:inline-block}
+.btn.ghost{background:transparent;color:#fff;border:1.5px solid rgba(255,255,255,.5)}
+.btn:disabled{opacity:.4;cursor:default}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+
+/* 게임 화면 틀 */
+#app.game{height:100%;display:flex;flex-direction:column;align-items:center;padding:10px 16px 12px;gap:8px}
+.gbar{width:100%;max-width:1100px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.gbar .vs{flex:1;display:flex;justify-content:center;align-items:center;gap:14px;font-family:var(--display);font-size:1.5rem;min-width:0}
+.gbar .pl{display:flex;align-items:center;gap:8px;padding:2px 12px;border-radius:999px;border:2px solid transparent;min-width:0}
+.gbar .pl.on{border-color:var(--gold);background:rgba(255,210,63,.1)}
+.gbar .pl span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gbar .pl small{font-family:var(--body);font-size:.85rem;color:var(--mist)}
+.stone{width:20px;height:20px;border-radius:50%;flex:none;border:1.5px solid #000}
+.stone.k{background:#16181d;border-color:#555}
+.stone.w{background:#f4f1e8;border-color:#b9b4a4}
+.wrap{position:relative;flex:1;min-height:0;width:100%;display:grid;place-items:center}
+.wrap canvas{display:block;touch-action:none;border-radius:14px;box-shadow:0 0 0 10px var(--rail),0 0 0 12px var(--edge),0 20px 50px rgba(0,0,0,.55)}
+canvas:focus{outline:none}
+.status{min-height:1.6em;font-size:1.05rem;color:#dbe3ff;text-align:center}
+
+/* 설정·결과 판 */
+.panel{position:absolute;inset:0;display:grid;place-items:center;padding:4px;z-index:2}
+.panel[hidden]{display:none}
+.card{background:rgba(12,19,48,.95);border:2px solid var(--edge);border-radius:18px;padding:16px 20px;width:min(100%,560px);max-height:100%;overflow:auto;box-shadow:0 16px 40px rgba(0,0,0,.5)}
+.card h1{font-size:clamp(1.9rem,6vw,2.5rem);line-height:1}
+.card h1 em{font-style:normal;color:var(--gold)}
+.card h2{font-size:2.2rem}
+.card p{margin:6px 0 0;color:#d5dcf7}
+.headrow{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.opt{margin-top:10px}
+.opt .lb{font-size:.86rem;color:var(--mist);margin-bottom:5px}
+.seg{display:flex;gap:6px;flex-wrap:wrap}
+.seg button{flex:1;min-width:88px;border:1.5px solid #4a5fb8;background:transparent;border-radius:10px;padding:8px 10px}
+.seg button[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:#1b1503;font-weight:700}
+.names{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.names.one{grid-template-columns:1fr}
+.names input,.joinrow input{background:#0a1028;border:1.5px solid #4a5fb8;border-radius:10px;padding:9px 11px;width:100%;font-size:1.05rem}
+.joinrow{display:flex;gap:8px;flex-wrap:wrap;align-items:stretch}
+.joinrow input{flex:1;min-width:120px;width:auto;font-size:1.3rem;letter-spacing:.2em;text-align:center}
+.code{font-family:var(--display);font-size:4rem;line-height:1;letter-spacing:.14em;color:var(--gold);margin:8px 0 4px;font-variant-numeric:tabular-nums}
+.msg{color:#ffb9b0;min-height:1.4em;margin:8px 0 0}
+.how{margin:8px 0 0;padding-left:1.2em;color:#d5dcf7;font-size:.93rem;display:grid;gap:2px}
+
+/* 로그인·대기실 */
+.modal{position:fixed;inset:0;background:rgba(5,9,26,.86);display:grid;place-items:center;padding:16px;z-index:20}
+.modal[hidden]{display:none}
+.field{display:grid;gap:4px;margin-top:10px;font-size:.88rem;color:var(--mist)}
+.field input{background:#0a1028;border:1.5px solid #4a5fb8;border-radius:10px;padding:10px 12px;font-size:1.15rem;color:#fff;width:100%}
+.who{display:inline-flex;align-items:center;gap:8px}
+.plist{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px}
+.prow{display:flex;align-items:center;gap:10px;background:#0a1028;border:1.5px solid #2c3c85;border-radius:10px;padding:5px 12px;min-height:40px}
+.prow.me{border-color:var(--gold)}
+.prow.empty{color:var(--mist);border-style:dashed;justify-content:center;font-size:.92rem}
+.prow .pn{flex:1;min-width:0;font-family:var(--display);font-size:1.25rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prow .pn small{font-family:var(--body);font-size:.82rem;color:var(--mist);margin-left:4px}
+.prow .tagh{color:var(--gold)!important}
+.team{border-radius:999px;padding:2px 12px;font-size:.85rem;font-weight:700;color:#fff}
+.team.t1{background:var(--red)} .team.t2{background:var(--blue)}
+.rd{font-size:.88rem;color:var(--mist);white-space:nowrap}
+.rd.y{color:#5fe0a0;font-weight:700}
+.btn.small{font-size:1.05rem;padding:8px 16px}
+
+/* 카드·글자 위주 게임(라이어게임, 원카드)의 판 */
+.board{width:100%;max-width:980px;height:100%;overflow:auto;display:flex;flex-direction:column;gap:12px;padding:6px 2px}
+.box{background:#141d4a;border:2px solid var(--edge);border-radius:16px;padding:14px 16px}
+.box h3{font-size:1.35rem;margin-bottom:6px}
+.box p{margin:4px 0 0;color:#d5dcf7}
+.pick{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:10px}
+.pick button{border:1.5px solid #4a5fb8;background:#0a1028;border-radius:12px;padding:12px 10px;font-family:var(--display);font-size:1.2rem}
+.pick button:hover:not(:disabled){border-color:var(--gold)}
+.pick button[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:#1b1503}
+.pick button:disabled{opacity:.4;cursor:default}
+
+/* 대기실: 왼쪽에 선수 목록과 단추, 오른쪽에 게임 규칙 */
+.card.wide{width:min(100%,940px)}
+.wgrid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:20px;align-items:start}
+.rulebox{background:#0a1028;border:1.5px solid #2c3c85;border-left:5px solid var(--gold);border-radius:12px;padding:12px 16px}
+.rulebox h3{font-size:1.35rem;color:var(--gold)}
+.rulebox p{margin:4px 0 0;color:#fff}
+.rulebox ol{margin:8px 0 0;padding-left:1.3em;display:grid;gap:5px;color:#d5dcf7;font-size:.95rem}
+@media (max-width:760px){.wgrid{grid-template-columns:1fr}}
+.row.actions{position:sticky;bottom:-16px;background:rgba(12,19,48,.98);padding:10px 0 12px;margin-bottom:-12px}

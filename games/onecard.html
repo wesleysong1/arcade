@@ -38,13 +38,14 @@ button.card-ui:disabled{opacity:.55;cursor:default}
 </head>
 <body>
 <div id="app" class="game">
-  <div class="gbar"><a class="chip" href="../index.html">← 오락실</a><div class="vs"><span>원카드</span></div><button class="chip" id="quit">나가기</button></div>
+  <header class="topbar"><nav class="navl" aria-label="이동"><a class="nbtn" id="nav-home" href="../index.html">홈</a><button class="nbtn" id="nav-back" type="button">이전</button></nav><div class="vs"><span>원카드</span></div><div class="navr"><span id="nav-quick"></span><button class="nbtn" id="nav-set" type="button">설정</button></div></header>
   <div class="wrap" id="wrap" style="place-items:stretch center"><div class="board" id="board"></div><div class="panel" id="panel"></div></div>
   <div class="status" id="status" role="status"></div>
 </div>
 <script src="../lib/peerjs.min.js"></script>
 <script src="../lib/auth.js"></script>
 <script src="../lib/room.js"></script>
+<script src="../lib/nav.js"></script>
 <script src="../lib/lobby.js"></script>
 <script>
 // ===== 원카드 규칙 (화면 없이도 돌아가는 부분) =====
@@ -119,7 +120,6 @@ function render(){ if (!on) return; const B = $("board"); if (!V){ B.innerHTML =
 $("board").addEventListener("click", e => { const b = e.target.closest("button"); if (!b || b.disabled || !V) return;
   if (b.id === "draw"){ pick7 = ""; act({t:"draw"}); } else if (b.dataset.card){ const c = b.dataset.card; if (!isJoker(c) && rankOf(c) === "7"){ pick7 = c; render(); } else { pick7 = ""; act({t:"play", c}); } }
   else if (b.dataset.suit && pick7){ const c = pick7; pick7 = ""; act({t:"play", c, s:b.dataset.suit}); } });
-$("quit").addEventListener("click", () => lobby.leave());
 Auth.ensure(() => lobby.menu(""));
 </script>
 </body>

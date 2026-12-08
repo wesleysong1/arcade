@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>우리 반 오락실</title>
+<meta name="description" content="학급 친구들과 함께 하는 미니게임 모음">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=Gothic+A1:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="lib/arcade.css">
+<style>
+/* 배치: 왼쪽 정렬 간판, 그 아래 '둘이 겨루기 / 모둠이 함께 / 혼자 도전' 세 구역의 게임 카드 */
+html,body{height:auto;min-height:100%}
+main{max-width:1080px;margin:0 auto;padding:28px 16px 48px}
+.sign{display:flex;gap:22px;align-items:flex-end;flex-wrap:wrap;margin-bottom:6px}
+.sign h1{font-size:clamp(3rem,11vw,5.6rem);line-height:.95;letter-spacing:.01em}
+.sign h1 em{font-style:normal;color:var(--gold);text-shadow:0 0 26px rgba(255,210,63,.45)}
+.sign p{margin:0 0 8px;color:#d5dcf7;max-width:30em;font-size:1.05rem}
+section{margin-top:30px}
+section > h2{font-size:1.7rem;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;border-bottom:2px solid var(--edge);padding-bottom:6px}
+section > h2 small{font-family:var(--body);font-size:.92rem;color:var(--mist)}
+.games{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px;margin-top:14px}
+.game-card{display:flex;flex-direction:column;background:#141d4a;border:2px solid var(--edge);border-radius:18px;overflow:hidden;text-decoration:none;transition:transform .15s,border-color .15s}
+.game-card:hover,.game-card:focus-visible{transform:translateY(-4px);border-color:var(--gold)}
+.game-card svg{display:block;width:100%;height:auto;background:#0a1028}
+.game-card .tx{padding:12px 16px 16px;display:flex;flex-direction:column;gap:6px;flex:1}
+.game-card h3{font-size:1.7rem;line-height:1.1}
+.game-card p{margin:0;color:#d5dcf7;font-size:.95rem;flex:1}
+.tags{display:flex;gap:6px;flex-wrap:wrap}
+.tags span{font-size:.8rem;border:1px solid rgba(255,255,255,.3);border-radius:999px;padding:2px 10px;color:#e6ebff}
+.tags span.on{background:var(--gold);border-color:var(--gold);color:#1b1503;font-weight:700}
+.howto{background:#141d4a;border-radius:18px;padding:16px 20px;border-left:6px solid var(--gold)}
+.howto h2{font-size:1.5rem;border:0;padding:0}
+.howto ol{margin:8px 0 0;padding-left:1.3em;display:grid;gap:4px;color:#d5dcf7}
+footer{margin-top:34px;color:var(--mist);font-size:.86rem}
+@media (prefers-reduced-motion:reduce){.game-card{transition:none}.game-card:hover{transform:none}}
+</style>
+</head>
+<body>
+<main>
+  <header class="sign">
+    <h1>우리 반 <em>오락실</em></h1>
+    <p>노트북으로 친구와 겨루는 미니게임 모음. 게임을 고르고, 방을 만들어 코드를 알려 주면 친구들이 모인다.</p>
+  </header>
+  <div class="who" id="who" style="margin-top:6px"></div>
+
+  <section aria-labelledby="h-duel">
+    <h2 id="h-duel">둘이 겨루기 <small>각자 노트북으로 온라인 대전, 또는 한 대에 둘이</small></h2>
+    <div class="games">
+      <a class="game-card" href="games/airhockey.html">
+        <svg viewBox="0 0 320 150" aria-hidden="true"><rect x="14" y="14" width="292" height="122" rx="14" fill="#eef6fb"/><line x1="160" y1="14" x2="160" y2="136" stroke="#ff9a9a" stroke-width="3"/><circle cx="160" cy="75" r="26" fill="none" stroke="#9cc3f5" stroke-width="3"/><rect x="14" y="48" width="5" height="54" fill="#12183a"/><rect x="301" y="48" width="5" height="54" fill="#12183a"/><circle cx="74" cy="80" r="20" fill="#ff4b4b" stroke="#a81d1d" stroke-width="3"/><circle cx="74" cy="80" r="9" fill="#a81d1d"/><circle cx="250" cy="64" r="20" fill="#2b63ff" stroke="#13339c" stroke-width="3"/><circle cx="250" cy="64" r="9" fill="#13339c"/><circle cx="182" cy="98" r="11" fill="#151a2e"/><circle cx="182" cy="98" r="5.5" fill="none" stroke="#ffd23f" stroke-width="2"/></svg>
+        <div class="tx"><h3>에어하키</h3><p>말렛으로 퍽을 쳐서 상대 골대에 넣는다. 먼저 목표 점수를 내면 승리.</p><div class="tags"><span class="on">온라인 1:1</span><span>한 대 둘이</span><span>혼자 연습</span></div></div>
+      </a>
+      <a class="game-card" href="games/omok.html">
+        <svg viewBox="0 0 320 150" aria-hidden="true"><rect x="14" y="10" width="292" height="130" rx="8" fill="#e2b563"/><g stroke="#4a3210" stroke-width="1.5"><path d="M40 10v130M80 10v130M120 10v130M160 10v130M200 10v130M240 10v130M280 10v130M14 35h292M14 75h292M14 115h292"/></g><g><circle cx="80" cy="115" r="15" fill="#16181d"/><circle cx="120" cy="75" r="15" fill="#16181d"/><circle cx="160" cy="75" r="15" fill="#f4f1e8"/><circle cx="160" cy="35" r="15" fill="#16181d"/><circle cx="200" cy="75" r="15" fill="#f4f1e8"/><circle cx="240" cy="75" r="15" fill="#f4f1e8"/><circle cx="200" cy="115" r="15" fill="#16181d"/><circle cx="240" cy="75" r="4" fill="#ff4b4b"/></g></svg>
+        <div class="tx"><h3>오목</h3><p>가로, 세로, 대각선으로 돌 다섯 개를 먼저 나란히 놓으면 승리.</p><div class="tags"><span class="on">온라인 1:1</span><span>한 대 둘이</span></div></div>
+      </a>
+      <a class="game-card" href="games/alkkagi.html">
+        <svg viewBox="0 0 320 150" aria-hidden="true"><rect x="60" y="8" width="200" height="134" fill="#d9a856" stroke="#5a3d12" stroke-width="4"/><g stroke="#5a3d12" stroke-width="1.5"><path d="M110 8v134M160 8v134M210 8v134M60 52h200M60 97h200"/></g><circle cx="110" cy="112" r="15" fill="#16181d"/><circle cx="190" cy="118" r="15" fill="#16181d"/><circle cx="150" cy="60" r="15" fill="#f4f1e8"/><circle cx="222" cy="36" r="15" fill="#f4f1e8"/><circle cx="282" cy="62" r="12" fill="#f4f1e8" opacity=".45"/><circle cx="110" cy="112" r="20" fill="none" stroke="#ffd23f" stroke-width="4" stroke-dasharray="80 126" stroke-linecap="round" transform="rotate(-90 110 112)"/></svg>
+        <div class="tx"><h3>알까기</h3><p>내 돌을 튕겨 상대 돌을 판 밖으로 떨어뜨린다. 힘 조절과 각도가 전부다.</p><div class="tags"><span class="on">온라인 1:1</span><span>한 대 둘이</span></div></div>
+      </a>
+      <a class="game-card" href="games/chess.html">
+        <svg viewBox="0 0 320 150" aria-hidden="true"><rect x="85" y="0" width="150" height="150" fill="#eeeed5"/><g fill="#7d945d"><rect x="122.5" y="0" width="37.5" height="37.5"/><rect x="197.5" y="0" width="37.5" height="37.5"/><rect x="85" y="37.5" width="37.5" height="37.5"/><rect x="160" y="37.5" width="37.5" height="37.5"/><rect x="122.5" y="75" width="37.5" height="37.5"/><rect x="197.5" y="75" width="37.5" height="37.5"/><rect x="85" y="112.5" width="37.5" height="37.5"/><rect x="160" y="112.5" width="37.5" height="37.5"/></g><g font-family="'Segoe UI Symbol','Apple Symbols','Noto Sans Symbols 2',sans-serif" font-size="32" text-anchor="middle"><text x="141" y="30" fill="#17191f">&#9818;</text><text x="216" y="67" fill="#17191f">&#9822;</text><text x="104" y="105" fill="#fbfbfb" stroke="#222" stroke-width="1.2">&#9819;</text><text x="179" y="142" fill="#fbfbfb" stroke="#222" stroke-width="1.2">&#9818;</text><text x="179" y="67" fill="#fbfbfb" stroke="#222" stroke-width="1.2">&#9820;</text></g></svg>
+        <div class="tx"><h3>체스</h3><p>상대 킹을 피할 곳 없이 몰면 승리. 캐슬링, 앙파상, 승진까지 규칙 그대로.</p><div class="tags"><span class="on">온라인 1:1</span><span>한 대 둘이</span></div></div>
+      </a>
+      <a class="game-card" href="games/janggi.html">
+        <svg viewBox="0 0 320 150" aria-hidden="true"><rect x="40" y="6" width="240" height="138" fill="#e6bd72"/><g stroke="#4a3210" stroke-width="1.4"><path d="M70 6v138M110 6v138M150 6v138M190 6v138M230 6v138M40 40h240M40 75h240M40 110h240M110 75l80 69M190 75l-80 69"/></g><g font-family="'Batang','바탕','Noto Serif KR','Nanum Myeongjo','AppleMyungjo','Malgun Gothic',serif" font-weight="700" font-size="19" text-anchor="middle"><circle cx="150" cy="110" r="19" fill="#f6ecd2" stroke="#1f7a4d" stroke-width="3"/><text x="150" y="117" fill="#1f7a4d">楚</text><circle cx="70" cy="75" r="16" fill="#f6ecd2" stroke="#1f7a4d" stroke-width="3"/><text x="70" y="82" fill="#1f7a4d">車</text><circle cx="230" cy="40" r="16" fill="#f6ecd2" stroke="#c8322b" stroke-width="3"/><text x="230" y="47" fill="#c8322b">包</text><circle cx="150" cy="40" r="16" fill="#f6ecd2" stroke="#c8322b" stroke-width="3"/><text x="150" y="47" fill="#c8322b">馬</text><circle cx="230" cy="110" r="13" fill="#f6ecd2" stroke="#1f7a4d" stroke-width="3"/><text x="230" y="116" font-size="15" fill="#1f7a4d">卒</text></g></svg>
+        <div class="tx"><h3>장기</h3><p>차, 포, 마, 상을 움직여 상대 궁을 외통으로 몬다. 한 수 쉼과 빅장도 된다.</p><div class="tags"><span class="on">온라인 1:1</span><span>한 대 둘이</span></div></div>
+      </a>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-team">
+    <h2 id="h-team">넷이 팀으로 <small>2대2로 편을 나눠 겨룬다</small></h2>
+    <div class="games">
+      <a class="game-card" href="games/soccer.html">
+        <svg viewBox="0 0 320 150" aria-hidden="true"><rect x="10" y="10" width="300" height="130" fill="#35a058"/><g fill="#2f8f4e"><rect x="70" y="10" width="60" height="130"/><rect x="190" y="10" width="60" height="130"/></g><g fill="none" stroke="#fff" stroke-opacity=".8" stroke-width="2.5"><rect x="14" y="14" width="292" height="122"/><line x1="160" y1="14" x2="160" y2="136"/><circle cx="160" cy="75" r="22"/></g><rect x="10" y="50" width="5" height="50" fill="#ff4b4b"/><rect x="305" y="50" width="5" height="50" fill="#2b63ff"/><circle cx="92" cy="50" r="13" fill="#ff4b4b" stroke="#a81d1d" stroke-width="2.5"/><circle cx="60" cy="100" r="13" fill="#ff4b4b" stroke="#a81d1d" stroke-width="2.5"/><circle cx="222" cy="92" r="13" fill="#2b63ff" stroke="#13339c" stroke-width="2.5"/><circle cx="262" cy="52" r="13" fill="#2b63ff" stroke="#13339c" stroke-width="2.5"/><circle cx="150" cy="84" r="8" fill="#fff" stroke="#151a2e" stroke-width="2"/></svg>
+        <div class="tx"><h3>미니 축구</h3><p>공을 몰고 가서 상대 골대에 넣는다. 넷이 모이면 2대2, 둘이면 1대1.</p><div class="tags"><span class="on">온라인 2대2</span><span>온라인 1:1</span><span>한 대 둘이</span></div></div>
+      </a>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-many">
+    <h2 id="h-many">여럿이 함께 <small>한 방에 최대 4~6명</small></h2>
+    <div class="games">
+      <a class="game-card" href="games/liar.html">
+        <svg viewBox="0 0 320 150" aria-hidden="true"><rect width="320" height="150" fill="#141d4a"/><g font-family="'Do Hyeon','Malgun Gothic',sans-serif" text-anchor="middle"><g fill="#f4f1e8"><circle cx="60" cy="70" r="24"/><circle cx="125" cy="48" r="24"/><circle cx="195" cy="48" r="24"/><circle cx="260" cy="70" r="24"/></g><circle cx="160" cy="104" r="28" fill="#ff4b4b"/><text x="160" y="116" font-size="34" fill="#fff">?</text><g font-size="15" fill="#16181d"><text x="60" y="76">떡볶이</text><text x="125" y="54">떡볶이</text><text x="195" y="54">떡볶이</text><text x="260" y="76">떡볶이</text></g></g></svg>
+        <div class="tx"><h3>라이어게임</h3><p>한 사람만 제시어를 모른다. 돌아가며 설명하고, 모르는 척하는 사람을 투표로 찾는다.</p><div class="tags"><span class="on">온라인 3~6명</span><span>채팅으로 진행</span></div></div>
+      </a>
+      <a class="game-card" href="games/onecard.html">
+        <svg viewBox="0 0 320 150" aria-hidden="true"><rect width="320" height="150" fill="#14553a"/><g font-family="'Do Hyeon','Malgun Gothic',sans-serif" text-anchor="middle" font-size="26"><g transform="rotate(-14 110 80)"><rect x="80" y="34" width="62" height="88" rx="8" fill="#fffdf6" stroke="#c9c2ad" stroke-width="2"/><text x="111" y="72" fill="#16181d">A</text><text x="111" y="102" fill="#16181d" font-family="'Segoe UI Symbol',sans-serif">&#9824;</text></g><rect x="130" y="28" width="62" height="88" rx="8" fill="#fffdf6" stroke="#c9c2ad" stroke-width="2"/><text x="161" y="66" fill="#d42b2b">7</text><text x="161" y="96" fill="#d42b2b" font-family="'Segoe UI Symbol',sans-serif">&#9829;</text><g transform="rotate(14 215 80)"><rect x="184" y="34" width="62" height="88" rx="8" fill="#fffdf6" stroke="#ffd23f" stroke-width="3"/><text x="215" y="72" fill="#d42b2b" font-size="19">컬러</text><text x="215" y="100" fill="#d42b2b" font-size="19">조커</text></g></g></svg>
+        <div class="tx"><h3>원카드</h3><p>무늬나 숫자가 같은 카드를 내서 손을 먼저 턴다. 2, A, 조커로 공격하고 받아친다.</p><div class="tags"><span class="on">온라인 2~4명</span></div></div>
+      </a>
+      <a class="game-card" href="games/blocks.html">
+        <svg viewBox="0 0 320 150" aria-hidden="true"><rect width="320" height="150" fill="#0a1028"/><g><rect x="60" y="10" width="100" height="130" fill="#101a42" stroke="#3a4fa8" stroke-width="2"/><rect x="190" y="30" width="70" height="91" fill="#101a42" stroke="#3a4fa8" stroke-width="2"/></g><g><rect x="62" y="120" width="18" height="18" rx="4" fill="#ffd23f"/><rect x="82" y="120" width="18" height="18" rx="4" fill="#ffd23f"/><rect x="102" y="120" width="18" height="18" rx="4" fill="#2fb67c"/><rect x="122" y="120" width="18" height="18" rx="4" fill="#2fb67c"/><rect x="62" y="100" width="18" height="18" rx="4" fill="#ff4b4b"/><rect x="82" y="100" width="18" height="18" rx="4" fill="#ff4b4b"/><rect x="122" y="100" width="18" height="18" rx="4" fill="#2fb67c"/><rect x="102" y="40" width="18" height="18" rx="4" fill="#2b63ff"/><rect x="102" y="60" width="18" height="18" rx="4" fill="#2b63ff"/><rect x="122" y="60" width="18" height="18" rx="4" fill="#2b63ff"/><rect x="142" y="120" width="16" height="18" rx="4" fill="#a06be0"/></g><g fill="#6b7396"><rect x="192" y="107" width="12" height="12" rx="3"/><rect x="206" y="107" width="12" height="12" rx="3"/><rect x="234" y="107" width="12" height="12" rx="3"/><rect x="246" y="107" width="12" height="12" rx="3"/><rect x="192" y="93" width="12" height="12" rx="3"/><rect x="206" y="93" width="12" height="12" rx="3"/><rect x="220" y="93" width="12" height="12" rx="3"/><rect x="246" y="93" width="12" height="12" rx="3"/></g><path d="M165 75h20m-7-6l7 6l-7 6" stroke="#ff4b4b" stroke-width="3" fill="none" stroke-linecap="round"/></svg>
+        <div class="tx"><h3>블록 쌓기 대결</h3><p>블록을 쌓아 줄을 지우고, 여러 줄을 한 번에 지워 상대에게 방해 줄을 보낸다.</p><div class="tags"><span class="on">온라인 2~4명</span><span>혼자 연습</span></div></div>
+      </a>
+    </div>
+  </section>
+
+  <section class="howto" aria-labelledby="h-how">
+    <h2 id="h-how">온라인으로 함께 하는 법</h2>
+    <ol><li>학번과 이름으로 오락실에 들어온다.</li><li>같이 할 친구들과 같은 게임에 들어간다.</li><li>한 명이 '방 만들기'를 눌러 나온 코드 네 자리를 친구들에게 알려 준다.</li><li>친구들이 '방 들어가기'에 그 코드를 넣으면 대기실에 모인다.</li><li>모두 '준비 완료'를 누르면 방장이 '게임 시작'을 누른다.</li></ol>
+  </section>
+
+  <footer>학번과 이름은 각자 노트북에만 저장되고 같은 방 친구에게만 보인다. 온라인 대전은 노트북끼리 직접 연결하는 방식이라, 방장이 화면을 닫으면 방이 사라진다.</footer>
+</main>
+<script src="lib/auth.js"></script>
+<script>Auth.ensure(() => Auth.badge(document.getElementById("who")));</script>
+</body>
+</html>

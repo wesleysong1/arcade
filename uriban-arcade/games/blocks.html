@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>블록 쌓기 대결 - 우리 반 오락실</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=Gothic+A1:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../lib/arcade.css">
+<style>.wrap canvas{box-shadow:none;border-radius:0}</style>
+</head>
+<body>
+<div id="app" class="game">
+  <div class="gbar"><a class="chip" href="../index.html">← 오락실</a><div class="vs"><span>블록 쌓기 대결</span></div><span class="chip">←→ 이동 · ↑ 돌리기 · ↓ 내리기 · 스페이스 바로 떨구기</span><button class="chip" id="quit">나가기</button></div>
+  <div class="wrap" id="wrap"><canvas id="cv" width="960" height="600" tabindex="-1" aria-label="블록 쌓기 판"></canvas><div class="panel" id="panel"></div></div>
+  <div class="status" id="status" role="status"></div>
+</div>
+<script src="../lib/peerjs.min.js"></script>
+<script src="../lib/auth.js"></script>
+<script src="../lib/room.js"></script>
+<script src="../lib/lobby.js"></script>
+<script>
+// ===== 규칙 (화면 없이도 돌아가는 부분) =====
+// ===RULES-START===
+const COLS = 10, ROWS = 18;
+// 네 칸짜리 블록 일곱 가지. 각 블록은 [가로, 세로] 칸 네 개
+const SHAPES = [[[0, 1], [1, 1], [2, 1], [3, 1]], [[1, 0], [2, 0], [1, 1], [2, 1]], [[1, 0], [0, 1], [1, 1], [2, 1]], [[1, 0], [2, 0], [0, 1], [1, 1]], [[0, 0], [1, 0], [1, 1], [2, 1]], [[0, 0], [0, 1], [1, 1], [2, 1]], [[2, 0], [0, 1], [1, 1], [2, 1]]];
+const BOX = [4, 4, 3, 3, 3, 3, 3];
+function cells(t, r){ let c = SHAPES[t].map(p => p.slice()); if (t === 1) return c; const n = BOX[t]; for (let k = 0; k < r % 4; k++) c = c.map(([x, y]) => [n - 1 - y, x]); return c; }
+function rng(seed){ let a = seed >>> 0; return function(){ a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function newField(seed){ const f = {g:[], rnd:rng(seed), bag:[], cur:null, next:0, lines:0, score:0, alive:true, incoming:0, sent:0}; for (let y = 0; y < ROWS; y++) f.g.push(new Array(COLS).fill(0)); f.next = nextPiece(f); spawn(f); return f; }
+// 일곱 가지를 한 묶음으로 섞어서 차례로 꺼낸다 (같은 씨앗이면 모두 같은 순서)
+function nextPiece(f){ if (!f.bag.length){ f.bag = [0, 1, 2, 3, 4, 5, 6]; for (let i = 6; i > 0; i--){ const j = Math.floor(f.rnd() * (i + 1)); [f.bag[i], f.bag[j]] = [f.bag[j], f.bag[i]]; } } return f.bag.pop(); }
+function fits(f, t, r, x, y){ for (const [cx, cy] of cells(t, r)){ const X = x + cx, Y = y + cy; if (X < 0 || X >= COLS || Y >= ROWS) return false; if (Y >= 0 && f.g[Y][X]) return false; } return true; }
+function spawn(f){ const t = f.next; f.next = nextPiece(f); f.cur = {t, r:0, x:3, y:t === 0 ? -1 : 0}; if (!fits(f, t, 0, f.cur.x, f.cur.y)) f.alive = false; }
+function move(f, dx){ const c = f.cur; if (f.alive && fits(f, c.t, c.r, c.x + dx, c.y)){ c.x += dx; return true; } return false; }
+function rotate(f){ const c = f.cur; if (!f.alive) return false; const r = (c.r + 1) % 4; for (const [dx, dy] of [[0, 0], [-1, 0], [1, 0], [-2, 0], [2, 0], [0, -1]]) if (fits(f, c.t, r, c.x + dx, c.y + dy)){ c.r = r; c.x += dx; c.y += dy; return true; } return false; }
+// 한 칸 내린다. 더 못 내리면 굳히고, 지운 줄 수와 상대에게 보낼 방해 줄 수를 돌려준다
+function down(f){ const c = f.cur; if (!f.alive) return null; if (fits(f, c.t, c.r, c.x, c.y + 1)){ c.y++; return null; } return lock(f); }
+function drop(f){ if (!f.alive) return null; const c = f.cur; let n = 0; while (fits(f, c.t, c.r, c.x, c.y + 1)){ c.y++; n++; } f.score += n * 2; return lock(f); }
+function lock(f){ const c = f.cur; for (const [cx, cy] of cells(c.t, c.r)){ const Y = c.y + cy; if (Y < 0){ f.alive = false; return {cleared:0, send:0}; } f.g[Y][c.x + cx] = c.t + 1; }
+  let cleared = 0; for (let y = ROWS - 1; y >= 0; y--) if (f.g[y].every(v => v)){ f.g.splice(y, 1); f.g.unshift(new Array(COLS).fill(0)); cleared++; y++; }
+  f.lines += cleared; f.score += [0, 100, 300, 500, 800][cleared] || 0; let send = [0, 0, 1, 2, 4][cleared] || 0;
+  if (cleared){ const cancel = Math.min(send, f.incoming); f.incoming -= cancel; send -= cancel; } else if (f.incoming){ addGarbage(f, f.incoming); f.incoming = 0; }
+  f.sent += send; if (f.alive) spawn(f); return {cleared, send}; }
+// 아래에서 방해 줄이 올라온다 (한 칸만 비어 있다). 블록이 천장 밖으로 밀리면 끝
+function addGarbage(f, n){ const hole = Math.floor(Math.random() * COLS); for (let k = 0; k < n; k++){ if (f.g[0].some(v => v)) f.alive = false; f.g.shift(); const row = new Array(COLS).fill(8); row[hole] = 0; f.g.push(row); } }
+const speed = f => Math.max(90, 760 - Math.floor(f.lines / 6) * 70);   // 한 칸 내려오는 시간(ms)
+const packGrid = g => g.map(r => r.join("")).join("");
+// ===RULES-END===
+
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d"), $ = id => document.getElementById(id);
+const VW = 960, VH = 600, CELL = 30, FX = 60, FY = 30, COLOR = ["", "#ffd23f", "#ff4b4b", "#2fb67c", "#2b63ff", "#a06be0", "#ff8a3d", "#34b3c9", "#6b7396"];
+let F = newField(1), MODE = null, state = "idle", tState = 0, acc = 0, scale = 1, ME = "", PL = [], others = {}, order = [], sendAt = 0, winner = "", why = "", lastScore = 0;
+const lobby = Lobby({game:"blocks", title:"블록 쌓기 <em>대결</em>", panel:$("panel"), modes:[["online", "온라인 (2~4명)"], ["solo", "혼자 연습"]], sizes:[4], min:2,
+  desc:"떨어지는 블록을 쌓아 가로줄을 채우면 지워진다. 줄을 여러 개 한꺼번에 지우면 상대에게 방해 줄이 올라간다. 끝까지 버티면 이긴다.",
+  rules:["←→로 옮기고, ↑로 돌리고, ↓로 한 칸 내리고, 스페이스로 바로 떨군다.", "가로줄을 빈칸 없이 채우면 그 줄이 지워진다. 블록이 천장까지 쌓이면 탈락이다.", "두 줄을 한 번에 지우면 방해 줄 1개, 세 줄은 2개, 네 줄은 4개를 다음 사람에게 보낸다.", "방해 줄이 올 예정일 때 줄을 지우면 그만큼 막아 낸다.", "모두 같은 순서로 블록이 나온다. 마지막까지 남은 사람이 이긴다."],
+  onStart(c){ winner = ""; why = ""; others = {}; acc = 0;
+    if (c.local){ MODE = "solo"; ME = ""; PL = []; order = []; F = newField((Date.now() ^ (Math.random() * 1e9)) >>> 0); }
+    else { MODE = c.isHost ? "host" : "guest"; ME = c.me; PL = c.players; order = PL.map(p => p.id); let seed = +Room.code * 131 + c.round * 7919 + 17; F = newField(seed); for (const p of PL) if (p.id !== ME) others[p.id] = {g:"", sc:0, al:1}; }
+    state = "count"; tState = 3; $("status").textContent = ""; cv.focus(); },
+  onData(d, from){ if (MODE === "host"){ if (d.t === "bd"){ others[from] = {g:d.g, sc:d.sc, al:d.al}; Room.broadcast({t:"bd", id:from, g:d.g, sc:d.sc, al:d.al}); checkOver(); } else if (d.t === "atk") routeAttack(from, +d.n || 0); }
+    else if (MODE === "guest"){ if (d.t === "bd" && d.id !== ME) others[d.id] = {g:d.g, sc:d.sc, al:d.al}; else if (d.t === "gb") F.incoming += +d.n || 0; else if (d.t === "over") finish(d.win, d.why); } },
+  onLeft(id){ if (MODE === "host" && others[id]){ others[id].al = 0; Room.broadcast({t:"bd", id, g:others[id].g, sc:others[id].sc, al:0}); checkOver(); } },
+  onLobby(){ MODE = null; state = "idle"; }, onExit(){ MODE = null; state = "idle"; F = newField(1); others = {}; } });
+const pname = id => { const p = PL.find(x => x.id === id); return p ? p.name : "?"; };
+const aliveOf = id => id === ME ? F.alive : !!(others[id] && others[id].al);
+// 방장: 공격은 보낸 사람 다음 차례의 살아 있는 사람에게 간다
+function routeAttack(from, n){ if (n <= 0) return; const i = order.indexOf(from); for (let k = 1; k < order.length; k++){ const id = order[(i + k) % order.length]; if (id === from || !aliveOf(id)) continue; if (id === ME) F.incoming += n; else Room.sendTo(id, {t:"gb", n}); return; } }
+function checkOver(){ if (MODE !== "host" || state === "over" || state === "idle") return; const live = order.filter(aliveOf); if (live.length <= 1){ const w = live[0] || ""; Room.broadcast({t:"over", win:w, why:""}); finish(w, ""); } }
+function finish(w, y){ if (state === "over") return; state = "over"; winner = w; why = y || ""; lobby.result(w ? lobby.esc(pname(w)) + " 승리!" : "무승부", "내 점수 " + F.score + "점 · 지운 줄 " + F.lines + "개"); }
+function sendBoard(force){ const now = performance.now(); if (!force && now - sendAt < 200) return; sendAt = now; const m = {t:"bd", id:ME, g:packGrid(F.g), sc:F.score, al:F.alive ? 1 : 0}; if (MODE === "host") Room.broadcast(m); else if (MODE === "guest") Room.toHost(m); }
+function after(res){ if (!res) return; if (res.send > 0){ if (MODE === "host") routeAttack(ME, res.send); else if (MODE === "guest") Room.toHost({t:"atk", n:res.send}); }
+  if (MODE === "host" || MODE === "guest") sendBoard(true);
+  if (!F.alive){ if (MODE === "solo"){ state = "over"; lobby.result("끝!", "점수 " + F.score + "점 · 지운 줄 " + F.lines + "개"); } else { $("status").textContent = "탈락했다. 남은 사람의 경기를 지켜본다."; checkOver(); } } }
+let last = 0;
+function frame(t){ const dt = Math.min(0.1, (t - last) / 1000 || 0); last = t;
+  if (MODE && state === "count"){ tState -= dt; if (tState <= 0){ state = "play"; acc = 0; } }
+  else if (MODE && state === "play"){ if (F.alive){ acc += dt * 1000; const sp = speed(F); while (acc >= sp && F.alive){ acc -= sp; after(down(F)); } } if (MODE !== "solo") sendBoard(false); }
+  draw(); requestAnimationFrame(frame); }
+addEventListener("keydown", e => { if (e.target && e.target.tagName === "INPUT") return; const k = e.code; if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space", "KeyA", "KeyD", "KeyW", "KeyS"].includes(k)) return; if (!MODE || state === "idle" || state === "over") return; e.preventDefault(); if (state !== "play" || !F.alive) return;
+  if (k === "ArrowLeft" || k === "KeyA") move(F, -1); else if (k === "ArrowRight" || k === "KeyD") move(F, 1); else if (k === "ArrowUp" || k === "KeyW"){ if (!e.repeat) rotate(F); } else if (k === "ArrowDown" || k === "KeyS"){ F.score += 1; acc = 0; after(down(F)); } else if (k === "Space" && !e.repeat){ acc = 0; after(drop(F)); } });
+$("quit").addEventListener("click", () => lobby.leave());
+function block(x, y, s, v){ ctx.fillStyle = COLOR[v]; ctx.beginPath(); ctx.roundRect(x + 1, y + 1, s - 2, s - 2, s * 0.22); ctx.fill(); if (s > 14){ ctx.fillStyle = "rgba(255,255,255,.28)"; ctx.beginPath(); ctx.roundRect(x + 4, y + 4, s - 8, s * 0.3, s * 0.12); ctx.fill(); } }
+function draw(){ ctx.setTransform(scale, 0, 0, scale, 0, 0); ctx.clearRect(0, 0, VW, VH);
+  ctx.fillStyle = "#0a1028"; ctx.beginPath(); ctx.roundRect(FX - 8, FY - 8, COLS * CELL + 16, ROWS * CELL + 16, 12); ctx.fill(); ctx.strokeStyle = "#3a4fa8"; ctx.lineWidth = 3; ctx.stroke();
+  ctx.strokeStyle = "rgba(255,255,255,.05)"; ctx.lineWidth = 1; for (let x = 1; x < COLS; x++){ ctx.beginPath(); ctx.moveTo(FX + x * CELL, FY); ctx.lineTo(FX + x * CELL, FY + ROWS * CELL); ctx.stroke(); }
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) if (F.g[y][x]) block(FX + x * CELL, FY + y * CELL, CELL, F.g[y][x]);
+  if (MODE && F.alive && F.cur && state !== "count"){ const c = F.cur; let gy = c.y; while (fits(F, c.t, c.r, c.x, gy + 1)) gy++; ctx.globalAlpha = 0.22; for (const [cx, cy] of cells(c.t, c.r)) if (gy + cy >= 0) block(FX + (c.x + cx) * CELL, FY + (gy + cy) * CELL, CELL, c.t + 1); ctx.globalAlpha = 1;
+    for (const [cx, cy] of cells(c.t, c.r)) if (c.y + cy >= 0) block(FX + (c.x + cx) * CELL, FY + (c.y + cy) * CELL, CELL, c.t + 1); }
+  if (F.incoming){ const hgt = Math.min(ROWS, F.incoming) * CELL; ctx.fillStyle = "#ff4b4b"; ctx.fillRect(FX - 22, FY + ROWS * CELL - hgt, 8, hgt); }
+  const px = FX + COLS * CELL + 34; ctx.fillStyle = "#a9b6e6"; ctx.font = "16px 'Gothic A1',sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "alphabetic"; ctx.fillText("다음 블록", px, FY + 14);
+  ctx.fillStyle = "#0a1028"; ctx.beginPath(); ctx.roundRect(px, FY + 24, 110, 84, 10); ctx.fill(); for (const [cx, cy] of cells(F.next, 0)) block(px + 14 + cx * 20, FY + 44 + cy * 20, 20, F.next + 1);
+  ctx.fillStyle = "#a9b6e6"; ctx.fillText("점수", px, FY + 142); ctx.fillText("지운 줄", px, FY + 202); ctx.fillStyle = "#fff"; ctx.font = "32px 'Do Hyeon','Malgun Gothic',sans-serif"; ctx.fillText(String(F.score), px, FY + 174); ctx.fillText(String(F.lines), px, FY + 234);
+  if (F.incoming){ ctx.fillStyle = "#ffb3a8"; ctx.font = "18px 'Do Hyeon','Malgun Gothic',sans-serif"; ctx.fillText("방해 줄 " + F.incoming + "개 예정", px, FY + 270); }
+  const ids = order.filter(id => id !== ME), s = ids.length > 2 ? 11 : 13, ox0 = 560; ids.forEach((id, i) => { const o = others[id] || {g:"", sc:0, al:1}, ox = ox0 + i * (COLS * s + 24), oy = 70;
+    ctx.fillStyle = "#fff"; ctx.font = "20px 'Do Hyeon','Malgun Gothic',sans-serif"; ctx.textAlign = "left"; ctx.fillText(pname(id), ox, oy - 26); ctx.fillStyle = "#a9b6e6"; ctx.font = "14px 'Gothic A1',sans-serif"; ctx.fillText(o.al ? o.sc + "점" : "탈락", ox, oy - 8);
+    ctx.fillStyle = "#0a1028"; ctx.fillRect(ox - 3, oy - 3, COLS * s + 6, ROWS * s + 6); ctx.globalAlpha = o.al ? 1 : 0.4; for (let k = 0; k < o.g.length; k++){ const v = +o.g[k]; if (v) block(ox + (k % COLS) * s, oy + Math.floor(k / COLS) * s, s, v); } ctx.globalAlpha = 1; });
+  let big = ""; if (state === "count") big = String(Math.max(1, Math.ceil(tState))); if (big){ ctx.font = "150px 'Do Hyeon','Malgun Gothic',sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineWidth = 8; ctx.strokeStyle = "#0c1330"; ctx.strokeText(big, FX + COLS * CELL / 2, FY + ROWS * CELL / 2); ctx.fillStyle = "#ffd23f"; ctx.fillText(big, FX + COLS * CELL / 2, FY + ROWS * CELL / 2); } }
+function fit(){ const w = $("wrap"), aw = w.clientWidth - 12, ah = w.clientHeight - 12, cw = Math.max(280, Math.min(aw, ah * VW / VH)), dpr = Math.min(window.devicePixelRatio || 1, 2); cv.style.width = cw + "px"; cv.style.height = cw * VH / VW + "px"; cv.width = Math.round(cw * dpr); cv.height = Math.round(cw * VH / VW * dpr); scale = cv.width / VW; draw(); }
+if (!CanvasRenderingContext2D.prototype.roundRect) CanvasRenderingContext2D.prototype.roundRect = function(x, y, w, h){ this.rect(x, y, w, h); };
+addEventListener("resize", fit); fit(); Auth.ensure(() => lobby.menu("")); requestAnimationFrame(frame);
+</script>
+</body>
+</html>
